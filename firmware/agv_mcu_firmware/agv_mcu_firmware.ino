@@ -3,102 +3,84 @@
  * FIRMWARE DO MICROCONTROLADOR DO AGV ELETRON (ESP32 DevKit V1)
  * ============================================================================
  * Alinhado estritamente ao:
- *  - Esquemático KiCad Rev 2.0 (SENAI - Projeto AGV / Folhas 1 a 4)
- *  - Contrato de Interface Serial v1.0 ($TIPO,SEQ,...*CRC16\r\n @ 115200 bps)
+ *  - Arquitetura de Hardware v2.0 (Sensor & Safety Hub)
+ *  - Contrato de Interface Serial v2.0 ($TIPO,SEQ,...*CRC16\r\n @ 115200 bps)
+ *  - ESP32 Arduino Core 3.x (zero warnings -Wvolatile, seções críticas com
+ *    portMUX_TYPE e leitura I2C não-bloqueante com timeout curto)
  *
- * Características:
- *  1. Acionamento Dual REV Spark MAX via PWM Servo 50 Hz (1000..2000 us,
- *     1500 us = neutro/freio) usando LEDC 16 bits (GPIO 13 Esq / GPIO 14 Dir).
- *  2. Leitura de 2x Encoders KY-040 acoplados em redução 20:1 (800 ticks/volta
- *     da roda com interrupção CHANGE em CLK):
- *       - ENC1 (Esq): CLK = GPIO 34, DT = GPIO 35
- *       - ENC2 (Dir): CLK = GPIO 39 (VN), DT = GPIO 36 (VP)
- *  3. Malha fechada Feedforward + PID por roda com rampa suave e anti-windup.
- *  4. Leitura não-bloqueante via interrupção de 2x HC-SR04 frontais (TRIG
- *     compartilhado em GPIO 27; ECHO1 frontal esquerdo em GPIO 26; ECHO2
- *     frontal direito em GPIO 25).
- *  5. Botão de Emergência físico E_STOP_D33 no GPIO 33 (INPUT_PULLUP).
- *  6. Comunicação UART espelhada em Serial (USB) e Serial2 (GPIO 16/17 -> RPi)
- *     com verificação/geração CRC16-CCITT e Watchdog rigoroso de 200 ms.
+ * Características v2.0:
+ *  1. Controle de tração (2x REV SPARK MAX + NEO v1.1) migrado para USB-C
+ *     direto na Raspberry Pi (PWM LEDC, encoders KY-040 e PID removidos).
+ *  2. Monitoramento determinístico do Botão de Emergência físico E-Stop no
+ *     GPIO 33 (INPUT_PULLUP, ativo em LOW) com máquina de segurança v2.0:
+ *       - STATE_OK (0), STATE_HARDWARE_ESTOP (1), STATE_ESTOP_PENDING_RESET (4)
+ *       - Sem transição espúria por watchdog serial (reflete fielmente o botão
+ *         físico e comandos explícitos $ESTOP / $RESET).
+ *  3. Medição não-bloqueante por interrupção de 2x HC-SR04 frontais a 10 Hz
+ *     (TRIG compartilhado em GPIO 27; ECHO esquerdo em GPIO 26; ECHO direito
+ *     em GPIO 25) com blindagem portMUX_TYPE e filtro temporal em micros().
+ *  4. Leitura I2C direta da IMU 6-DOF MPU6050 a 30 Hz via <Wire.h> nativo
+ *     (SDA = GPIO 21, SCL = GPIO 22, 400 kHz, timeout 5 ms, endereço 0x68 com
+ *     fallback automático para 0x69 e reconexão leve periódica a cada 2 s).
+ *  5. Telemetria $SENS a 30 Hz e recepção de $HB, $ESTOP e $RESET espelhadas
+ *     em Serial (USB) e Serial2 (GPIO 16/17 <-> RPi) com CRC16-CCITT.
  * ============================================================================
  */
 
 #include <Arduino.h>
+#include <Wire.h>
 #include <ctype.h>
 #include <math.h>
+#include <stdlib.h>
+#include <string.h>
 
-// ======================= PINAGEM OFICIAL KICAD REV 2.0 ======================
-// Controladores de Motor REV Spark MAX (Sinal PWM Servo 50 Hz)
-const int PIN_SPARK_L_PWM = 13; // D13 -> PWM_LEFT  (Spark MAX Esquerdo)
-const int PIN_SPARK_R_PWM = 14; // D14 -> PWM_RIGHT (Spark MAX Direito)
+// ===================== PINAGEM OFICIAL (ARQUITETURA V2.0) ===================
+// Botão de Emergência Físico (BTN_E_STOP ligado entre GND e GPIO 33)
+const int PIN_ESTOP_HW = 33;          // D33 com INPUT_PULLUP
+const int ESTOP_TRIGGER_LEVEL = LOW;  // Contato NA para GND: pressionado = LOW
 
-// Canais LEDC do ESP32 (50 Hz, 16-bit -> período 20000 us -> 1500 us = 4915)
-const int LEDC_CH_LEFT  = 0;
-const int LEDC_CH_RIGHT = 1;
-const int SPARK_PWM_FREQ_HZ = 50;
-const int SPARK_PWM_RES_BITS = 16;
-
-// Encoders Rotativos KY-040 (GPIO 34, 35, 36, 39 são input-only no ESP32;
-// o módulo KY-040 já possui resistores pull-up físicos para 3.3V)
-const int PIN_ENC_L_CLK = 34; // D34 -> ENC1_CLK
-const int PIN_ENC_L_DT  = 35; // D35 -> ENC1_DT
-const int PIN_ENC_R_CLK = 39; // VN  -> ENC2_CLK
-const int PIN_ENC_R_DT  = 36; // VP  -> ENC2_DT
-
-// Botão de Emergência Físico (KiCad: BTN_E_STOP ligado entre GND e GPIO 33)
-const int PIN_ESTOP_HW = 33;  // D33 com INPUT_PULLUP
-// Para contato NA ligado ao GND (padrão KiCad SW_Push): pressionado = LOW.
-// Se usar contato NF ligado ao GND (cabo rompido/pressionado = HIGH), troque para HIGH.
-const int ESTOP_TRIGGER_LEVEL = LOW;
-
-// Sensores Ultrassônicos 2x HC-SR04 Frontais (ECHO com divisor resistivo 1k/2k -> 3.3V)
+// Sensores Ultrassônicos 2x HC-SR04 Frontais (ECHO com divisor resistivo -> 3.3V)
 const int PIN_TRIG_SHARED = 27; // D27 -> TRIG_SHARED
 const int PIN_ECHO_LEFT   = 26; // D26 -> ECHO1_3V3 (US1 Frontal Esquerdo)
 const int PIN_ECHO_RIGHT  = 25; // D25 -> ECHO2_3V3 (US2 Frontal Direito)
 
-// UART2 hardware espelhando Serial USB <-> Raspberry Pi 3B GPIO (Pinos 8 e 10)
+// Barramento I2C Nativo do ESP32 para IMU 6-DOF MPU6050
+const int      PIN_I2C_SDA    = 21;       // D21 -> I2C SDA
+const int      PIN_I2C_SCL    = 22;       // D22 -> I2C SCL
+const uint32_t I2C_CLOCK_HZ   = 400000UL; // Fast-Mode 400 kHz
+const uint16_t I2C_TIMEOUT_MS = 5;        // Timeout máximo de 5 ms anti-travamento
+
+// UART2 hardware espelhando Serial USB <-> Raspberry Pi (GPIO Pinos 8 e 10)
 const int PIN_UART2_RX = 16; // RX2 (GPIO 16) <- RPi_TX_UART
 const int PIN_UART2_TX = 17; // TX2 (GPIO 17) -> RPi_RX_UART
 
-// Pino reserva para leitura futura de divisor de bateria (KiCad: "D12 e D32 livres")
-// Não usar GPIO 39 (agora dedicado ao ENC2_CLK).
-#define ENABLE_VBAT_ADC false
-const int PIN_VBAT_ADC = 32;
-const float VBAT_DIVIDER_RATIO = 5.0f; // Ex: divisor 40k/10k para até 16.5V
+// ======================== CONSTANTES DA IMU MPU6050 =========================
+const uint8_t MPU6050_ADDR_PRIMARY   = 0x68; // AD0 = LOW (padrão)
+const uint8_t MPU6050_ADDR_SECONDARY = 0x69; // AD0 = HIGH (fallback automático)
 
-// ======================== CONSTANTES CINEMÁTICAS E PID ======================
-const float MAX_WHEEL_RAD_S = 15.0f;
-const int KY040_PPR = 20;      // 20 ciclos por volta no eixo do KY-040
-const int GEAR_RATIO = 20;     // Redução mecânica 20:1
-// Interrupção CHANGE no pino CLK gera 2 bordas/ciclo -> 40 * 20 = 800 ticks/volta da roda
-const int TICKS_PER_REV = KY040_PPR * 2 * GEAR_RATIO; // 800
+const uint8_t MPU_REG_CONFIG       = 0x1A; // DLPF Config
+const uint8_t MPU_REG_GYRO_CONFIG  = 0x1B; // Configuração de escala do giroscópio
+const uint8_t MPU_REG_ACCEL_CONFIG = 0x1C; // Configuração de escala do acelerômetro
+const uint8_t MPU_REG_ACCEL_XOUT_H = 0x3B; // Burst de 14 bytes (Accel + Temp + Gyro)
+const uint8_t MPU_REG_PWR_MGMT_1   = 0x6B; // Power Management 1 (0x00 = acordar)
 
-// Ganhos do controlador Feedforward + PID em velocidade angular (rad/s -> esforço [-1..1])
-// Ajuste fino em bancada com rodas suspensas conforme inércia real dos CIM
-const float FF_GAIN = 1.0f / MAX_WHEEL_RAD_S;
-const float PID_KP  = 0.045f;
-const float PID_KI  = 0.080f;
-const float PID_KD  = 0.002f;
-const float PID_INTEGRAL_LIMIT = 0.35f;
-const float OUTPUT_SLEW_PER_SEC = 4.5f; // Limita variação brusca de esforço (evita pico de corrente)
+const float MPU_ACCEL_LSB_PER_G    = 16384.0f; // Faixa ±2g: 16384.0 LSB/g
+const float MPU_GYRO_LSB_PER_DEG_S = 131.0f;   // Faixa ±250 °/s: 131.0 LSB/(°/s)
+const float GRAVITY_M_S2           = 9.80665f;
+#ifndef PI
+#define PI 3.14159265358979323846
+#endif
+const float DEG_TO_RAD_FACTOR      = (float)(PI / 180.0);
 
-// ======================= ESTADOS DE SEGURANÇA (CONTRATO) ====================
-const uint8_t STATE_OK                   = 0;
-const uint8_t STATE_HARDWARE_ESTOP       = 1;
-const uint8_t STATE_WATCHDOG_TIMEOUT     = 2;
-const uint8_t STATE_DRIVER_FAULT         = 3;
-const uint8_t STATE_ESTOP_PENDING_RESET  = 4;
+// =================== ESTADOS DE SEGURANÇA (CONTRATO V2.0) ===================
+const uint8_t STATE_OK                  = 0;
+const uint8_t STATE_HARDWARE_ESTOP      = 1;
+const uint8_t STATE_ESTOP_PENDING_RESET = 4;
 
 // ============================ VARIÁVEIS GLOBAIS =============================
 #if defined(ESP32)
-static portMUX_TYPE enc_mux  = portMUX_INITIALIZER_UNLOCKED;
 static portMUX_TYPE echo_mux = portMUX_INITIALIZER_UNLOCKED;
 #endif
-
-volatile long enc_ticks_left  = 0;
-volatile long enc_ticks_right = 0;
-volatile int prev_clk_l = HIGH;
-volatile int prev_clk_r = HIGH;
 
 // Medição não-bloqueante dos 2 sensores ultrassônicos frontais (base temporal micros())
 volatile unsigned long echo_left_start_us  = 0;
@@ -113,28 +95,23 @@ volatile unsigned long echo_right_rx_us    = 0;
 volatile bool          echo_right_armed    = false;
 volatile bool          echo_right_valid    = false;
 
-long prev_ticks_left  = 0;
-long prev_ticks_right = 0;
-float current_speed_l_rad_s = 0.0f;
-float current_speed_r_rad_s = 0.0f;
+// Estado da IMU MPU6050
+uint8_t mpu_i2c_addr          = MPU6050_ADDR_PRIMARY;
+bool    imu_ok                = false;
+uint8_t imu_zero_frame_streak = 0;
+float   imu_ax = 0.0f, imu_ay = 0.0f, imu_az = 0.0f; // m/s²
+float   imu_gx = 0.0f, imu_gy = 0.0f, imu_gz = 0.0f; // rad/s
 
-float target_left_rad_s  = 0.0f;
-float target_right_rad_s = 0.0f;
+// Sequenciamento e estado de segurança/supervisão
+uint16_t tx_seq                = 0;
+uint16_t last_rx_seq           = 0;
+bool     first_packet_received = false;
+uint8_t  current_safety_state  = STATE_OK;
 
-// Estado do PID por roda
-float pid_int_l = 0.0f, pid_prev_err_l = 0.0f, out_effort_l = 0.0f;
-float pid_int_r = 0.0f, pid_prev_err_r = 0.0f, out_effort_r = 0.0f;
-
-uint16_t tx_seq = 0;
-uint16_t last_rx_seq = 0;
-bool first_packet_received = false;
-
-uint8_t current_safety_state = STATE_OK;
-
-unsigned long last_valid_cmd_ms = 0;
-unsigned long last_control_ms   = 0;
-unsigned long last_telemetry_ms = 0;
-unsigned long last_us_trig_ms   = 0;
+unsigned long last_valid_rx_ms      = 0;
+unsigned long last_telemetry_ms     = 0;
+unsigned long last_us_trig_ms       = 0;
+unsigned long last_imu_reconnect_ms = 0;
 
 String rx_line_usb   = "";
 String rx_line_uart2 = "";
@@ -142,9 +119,9 @@ String rx_line_uart2 = "";
 // ============================ CÁLCULO DE CRC16 ==============================
 /**
  * Calcula CRC16-CCITT (Polinômio: 0x1021, Init: 0xFFFF, RefIn/RefOut: false, XorOut: 0x0000).
- * Abrange estritamente todos os bytes entre '$' e '*'.
+ * Abrange estritamente todos os bytes ASCII entre '$' e '*'.
  */
-uint16_t calculate_crc16(const char* data, size_t length) {
+uint16_t calculate_crc16(const char *data, size_t length) {
   uint16_t crc = 0xFFFF;
   for (size_t i = 0; i < length; i++) {
     crc ^= ((uint16_t)(uint8_t)data[i]) << 8;
@@ -159,54 +136,6 @@ uint16_t calculate_crc16(const char* data, size_t length) {
   return crc;
 }
 
-// ========================= INTERRUPÇÕES DOS ENCODERS ========================
-void IRAM_ATTR isr_enc_left() {
-  int clk = digitalRead(PIN_ENC_L_CLK);
-  int dt  = digitalRead(PIN_ENC_L_DT);
-#if defined(ESP32)
-  portENTER_CRITICAL_ISR(&enc_mux);
-#endif
-  if (clk != prev_clk_l) {
-    prev_clk_l = clk;
-    long ticks = enc_ticks_left;
-    enc_ticks_left = (clk == dt) ? (ticks + 1L) : (ticks - 1L);
-  }
-#if defined(ESP32)
-  portEXIT_CRITICAL_ISR(&enc_mux);
-#endif
-}
-
-void IRAM_ATTR isr_enc_right() {
-  int clk = digitalRead(PIN_ENC_R_CLK);
-  int dt  = digitalRead(PIN_ENC_R_DT);
-#if defined(ESP32)
-  portENTER_CRITICAL_ISR(&enc_mux);
-#endif
-  if (clk != prev_clk_r) {
-    prev_clk_r = clk;
-    long ticks = enc_ticks_right;
-    enc_ticks_right = (clk == dt) ? (ticks + 1L) : (ticks - 1L);
-  }
-#if defined(ESP32)
-  portEXIT_CRITICAL_ISR(&enc_mux);
-#endif
-}
-
-void read_encoder_ticks(long &left, long &right) {
-#if defined(ESP32)
-  portENTER_CRITICAL(&enc_mux);
-#else
-  noInterrupts();
-#endif
-  left  = enc_ticks_left;
-  right = enc_ticks_right;
-#if defined(ESP32)
-  portEXIT_CRITICAL(&enc_mux);
-#else
-  interrupts();
-#endif
-}
-
 // ==================== INTERRUPÇÕES NÃO-BLOQUEANTES HC-SR04 ==================
 void IRAM_ATTR isr_echo_left() {
   unsigned long now_us = micros();
@@ -219,7 +148,8 @@ void IRAM_ATTR isr_echo_left() {
     echo_left_armed    = true;
   } else if (echo_left_armed) {
     echo_left_armed = false;
-    unsigned long dur = now_us - echo_left_start_us;
+    unsigned long start_us = echo_left_start_us;
+    unsigned long dur = now_us - start_us;
     if (dur >= 120UL && dur <= 25000UL) {
       echo_left_dur_us = dur;
       echo_left_rx_us  = now_us;
@@ -242,7 +172,8 @@ void IRAM_ATTR isr_echo_right() {
     echo_right_armed    = true;
   } else if (echo_right_armed) {
     echo_right_armed = false;
-    unsigned long dur = now_us - echo_right_start_us;
+    unsigned long start_us = echo_right_start_us;
+    unsigned long dur = now_us - start_us;
     if (dur >= 120UL && dur <= 25000UL) {
       echo_right_dur_us = dur;
       echo_right_rx_us  = now_us;
@@ -254,102 +185,184 @@ void IRAM_ATTR isr_echo_right() {
 #endif
 }
 
-// ==================== ACIONAMENTO REV SPARK MAX (PWM 50 Hz) =================
-void write_spark_max_us(int pwm_pin, int ledc_channel, float pulse_us) {
-  if (pulse_us < 1000.0f) pulse_us = 1000.0f;
-  if (pulse_us > 2000.0f) pulse_us = 2000.0f;
-  // Período a 50 Hz = 20000 us; resolução 16 bits = 0..65535 (1500 us -> 4915 ticks)
-  uint32_t duty = (uint32_t)lroundf((pulse_us / 20000.0f) * 65535.0f);
+// ============================ LEITURA DE SENSORES ===========================
+void trigger_ultrasonic_nonblocking() {
+  digitalWrite(PIN_TRIG_SHARED, LOW);
+  delayMicroseconds(2);
+  digitalWrite(PIN_TRIG_SHARED, HIGH);
+  delayMicroseconds(10);
+  digitalWrite(PIN_TRIG_SHARED, LOW);
+}
+
+void get_ultrasonics_cm(int &cm_left, int &cm_right) {
 #if defined(ESP32)
-  #if defined(ESP_ARDUINO_VERSION_MAJOR) && (ESP_ARDUINO_VERSION_MAJOR >= 3)
-    (void)ledc_channel;
-    ledcWrite((uint8_t)pwm_pin, duty);
-  #else
-    (void)pwm_pin;
-    ledcWrite(ledc_channel, duty);
-  #endif
+  portENTER_CRITICAL(&echo_mux);
 #else
-  (void)pwm_pin;
-  (void)ledc_channel;
-  (void)duty;
+  noInterrupts();
 #endif
+  unsigned long dur_l  = echo_left_dur_us;
+  unsigned long rx_l   = echo_left_rx_us;
+  bool          val_l  = echo_left_valid;
+  unsigned long dur_r  = echo_right_dur_us;
+  unsigned long rx_r   = echo_right_rx_us;
+  bool          val_r  = echo_right_valid;
+  unsigned long now_us = micros();
+#if defined(ESP32)
+  portEXIT_CRITICAL(&echo_mux);
+#else
+  interrupts();
+#endif
+
+  cm_left  = 999;
+  cm_right = 999;
+
+  if (val_l && (now_us - rx_l) < 300000UL) {
+    cm_left = (int)((dur_l * 0.0343f) * 0.5f);
+  }
+  if (val_r && (now_us - rx_r) < 300000UL) {
+    cm_right = (int)((dur_r * 0.0343f) * 0.5f);
+  }
 }
 
-void reset_pid_state() {
-  pid_int_l = 0.0f;
-  pid_prev_err_l = 0.0f;
-  out_effort_l = 0.0f;
-
-  pid_int_r = 0.0f;
-  pid_prev_err_r = 0.0f;
-  out_effort_r = 0.0f;
-}
-
-void cut_motor_power() {
-  write_spark_max_us(PIN_SPARK_L_PWM, LEDC_CH_LEFT,  1500.0f);
-  write_spark_max_us(PIN_SPARK_R_PWM, LEDC_CH_RIGHT, 1500.0f);
-  target_left_rad_s  = 0.0f;
-  target_right_rad_s = 0.0f;
-  reset_pid_state();
-}
-
-float compute_wheel_pid_effort(float target_w, float meas_w, float dt,
-                               float &integral, float &prev_err, float &out_effort) {
-  if (fabsf(target_w) < 0.02f) {
-    integral = 0.0f;
-    prev_err = 0.0f;
-    out_effort = 0.0f;
+// ==================== DRIVER I2C NATIVO DA IMU MPU6050 ======================
+float sanitize_zero(float val, float eps) {
+  if (!isfinite(val) || fabsf(val) < eps) {
     return 0.0f;
   }
-
-  float ff = target_w * FF_GAIN;
-  float err = target_w - meas_w;
-
-  integral += err * dt;
-  if (integral >  PID_INTEGRAL_LIMIT) integral =  PID_INTEGRAL_LIMIT;
-  if (integral < -PID_INTEGRAL_LIMIT) integral = -PID_INTEGRAL_LIMIT;
-
-  float deriv = (dt > 0.001f) ? (err - prev_err) / dt : 0.0f;
-  prev_err = err;
-
-  float desired = ff + (PID_KP * err) + (PID_KI * integral) + (PID_KD * deriv);
-  if (desired >  1.0f) desired =  1.0f;
-  if (desired < -1.0f) desired = -1.0f;
-
-  // Rampa suave (slew-rate limiter) para proteger bateria e fusíveis 40A dos CIM
-  float max_step = OUTPUT_SLEW_PER_SEC * dt;
-  float delta = desired - out_effort;
-  if (delta >  max_step) delta =  max_step;
-  if (delta < -max_step) delta = -max_step;
-  out_effort += delta;
-
-  return out_effort;
+  return val;
 }
 
-void apply_motor_speeds(float target_l, float target_r, float dt) {
-  if (current_safety_state != STATE_OK) {
-    cut_motor_power();
-    return;
+void clear_imu_readings() {
+  imu_ax = 0.0f;
+  imu_ay = 0.0f;
+  imu_az = 0.0f;
+  imu_gx = 0.0f;
+  imu_gy = 0.0f;
+  imu_gz = 0.0f;
+}
+
+bool mpu_write_register(uint8_t addr, uint8_t reg, uint8_t value) {
+  Wire.beginTransmission(addr);
+  Wire.write(reg);
+  Wire.write(value);
+  return (Wire.endTransmission(true) == 0);
+}
+
+bool configure_mpu_at_address(uint8_t addr) {
+  // Acorda o registrador PWR_MGMT_1 (0x6B) = 0x00
+  if (!mpu_write_register(addr, MPU_REG_PWR_MGMT_1, 0x00)) {
+    return false;
+  }
+  // DLPF ~44 Hz Accel / ~42 Hz Gyro, giroscópio ±250 °/s (0x00) e acelerômetro ±2g (0x00)
+  if (!mpu_write_register(addr, MPU_REG_CONFIG, 0x03)) {
+    return false;
+  }
+  if (!mpu_write_register(addr, MPU_REG_GYRO_CONFIG, 0x00)) {
+    return false;
+  }
+  if (!mpu_write_register(addr, MPU_REG_ACCEL_CONFIG, 0x00)) {
+    return false;
+  }
+  return true;
+}
+
+bool init_or_reconnect_mpu6050() {
+  // Tenta endereço primário 0x68 com fallback automático para 0x69
+  if (configure_mpu_at_address(MPU6050_ADDR_PRIMARY)) {
+    mpu_i2c_addr = MPU6050_ADDR_PRIMARY;
+    imu_zero_frame_streak = 0;
+    imu_ok = true;
+    return true;
+  }
+  if (configure_mpu_at_address(MPU6050_ADDR_SECONDARY)) {
+    mpu_i2c_addr = MPU6050_ADDR_SECONDARY;
+    imu_zero_frame_streak = 0;
+    imu_ok = true;
+    return true;
+  }
+  clear_imu_readings();
+  imu_ok = false;
+  return false;
+}
+
+bool read_mpu6050() {
+  Wire.beginTransmission(mpu_i2c_addr);
+  Wire.write(MPU_REG_ACCEL_XOUT_H);
+  if (Wire.endTransmission(false) != 0) {
+    clear_imu_readings();
+    imu_ok = false;
+    last_imu_reconnect_ms = millis();
+    return false;
   }
 
-  float eff_l = compute_wheel_pid_effort(
-      target_l, current_speed_l_rad_s, dt, pid_int_l, pid_prev_err_l, out_effort_l);
-  float eff_r = compute_wheel_pid_effort(
-      target_r, current_speed_r_rad_s, dt, pid_int_r, pid_prev_err_r, out_effort_r);
+  uint8_t received = Wire.requestFrom((uint8_t)mpu_i2c_addr, (uint8_t)14, (uint8_t)true);
+  if (received != 14) {
+    while (Wire.available() > 0) {
+      (void)Wire.read();
+    }
+    clear_imu_readings();
+    imu_ok = false;
+    last_imu_reconnect_ms = millis();
+    return false;
+  }
 
-  // Mapeia esforço normalizado [-1.0 .. +1.0] -> [1000 .. 2000 us] (1500 us = neutro)
-  float us_l = 1500.0f + (eff_l * 500.0f);
-  float us_r = 1500.0f + (eff_r * 500.0f);
+  uint8_t buf[14];
+  for (int i = 0; i < 14; i++) {
+    int b = Wire.read();
+    if (b < 0) {
+      clear_imu_readings();
+      imu_ok = false;
+      last_imu_reconnect_ms = millis();
+      return false;
+    }
+    buf[i] = (uint8_t)b;
+  }
 
-  write_spark_max_us(PIN_SPARK_L_PWM, LEDC_CH_LEFT,  us_l);
-  write_spark_max_us(PIN_SPARK_R_PWM, LEDC_CH_RIGHT, us_r);
+  int16_t raw_ax   = (int16_t)(((uint16_t)buf[0]  << 8) | (uint16_t)buf[1]);
+  int16_t raw_ay   = (int16_t)(((uint16_t)buf[2]  << 8) | (uint16_t)buf[3]);
+  int16_t raw_az   = (int16_t)(((uint16_t)buf[4]  << 8) | (uint16_t)buf[5]);
+  int16_t raw_temp = (int16_t)(((uint16_t)buf[6]  << 8) | (uint16_t)buf[7]);
+  int16_t raw_gx   = (int16_t)(((uint16_t)buf[8]  << 8) | (uint16_t)buf[9]);
+  int16_t raw_gy   = (int16_t)(((uint16_t)buf[10] << 8) | (uint16_t)buf[11]);
+  int16_t raw_gz   = (int16_t)(((uint16_t)buf[12] << 8) | (uint16_t)buf[13]);
+
+  // Se o chip voltou ao modo SLEEP por queda rápida de energia, todos os registradores leem 0
+  if (raw_ax == 0 && raw_ay == 0 && raw_az == 0 &&
+      raw_temp == 0 && raw_gx == 0 && raw_gy == 0 && raw_gz == 0) {
+    imu_zero_frame_streak++;
+    if (imu_zero_frame_streak >= 3) {
+      imu_zero_frame_streak = 0;
+      clear_imu_readings();
+      imu_ok = false;
+      last_imu_reconnect_ms = millis();
+      return false;
+    }
+  } else {
+    imu_zero_frame_streak = 0;
+  }
+
+  const float accel_scale = GRAVITY_M_S2 / MPU_ACCEL_LSB_PER_G;
+  const float gyro_scale  = DEG_TO_RAD_FACTOR / MPU_GYRO_LSB_PER_DEG_S;
+
+  imu_ax = sanitize_zero((float)raw_ax * accel_scale, 1e-4f);
+  imu_ay = sanitize_zero((float)raw_ay * accel_scale, 1e-4f);
+  imu_az = sanitize_zero((float)raw_az * accel_scale, 1e-4f);
+
+  imu_gx = sanitize_zero((float)raw_gx * gyro_scale, 1e-5f);
+  imu_gy = sanitize_zero((float)raw_gy * gyro_scale, 1e-5f);
+  imu_gz = sanitize_zero((float)raw_gz * gyro_scale, 1e-5f);
+
+  imu_ok = true;
+  return true;
 }
 
 // ======================== TRANSMISSÃO DE MENSAGENS ==========================
-void send_packet(const String &payload) {
-  uint16_t crc = calculate_crc16(payload.c_str(), payload.length());
-  char frame[144];
-  int n = snprintf(frame, sizeof(frame), "$%s*%04X\r\n", payload.c_str(), crc);
+void send_packet(const char *payload) {
+  if (payload == NULL) return;
+  size_t length = strlen(payload);
+  uint16_t crc = calculate_crc16(payload, length);
+  char frame[192];
+  int n = snprintf(frame, sizeof(frame), "$%s*%04X\r\n", payload, (unsigned int)crc);
   if (n <= 0 || n >= (int)sizeof(frame)) {
     return;
   }
@@ -360,11 +373,15 @@ void send_packet(const String &payload) {
 }
 
 void send_ack_stop(uint16_t seq) {
-  send_packet("ACK_STOP," + String(seq) + ",1");
+  char buf[40];
+  snprintf(buf, sizeof(buf), "ACK_STOP,%u,1", (unsigned int)seq);
+  send_packet(buf);
 }
 
 void send_ack_reset(uint16_t seq, bool success) {
-  send_packet("ACK_RESET," + String(seq) + "," + (success ? "1" : "0"));
+  char buf[40];
+  snprintf(buf, sizeof(buf), "ACK_RESET,%u,%u", (unsigned int)seq, success ? 1U : 0U);
+  send_packet(buf);
 }
 
 // ======================== PROCESSAMENTO DE COMANDOS =========================
@@ -374,58 +391,51 @@ bool is_hw_estop_triggered() {
 
 void handle_packet(const String &payload) {
   int first_comma = payload.indexOf(',');
-  if (first_comma < 0) return;
+  if (first_comma <= 0) return;
 
   String type = payload.substring(0, first_comma);
   int second_comma = payload.indexOf(',', first_comma + 1);
-  if (second_comma < 0) second_comma = payload.length();
+  if (second_comma < 0) {
+    second_comma = payload.length();
+  }
 
-  uint16_t seq = (uint16_t)payload.substring(first_comma + 1, second_comma).toInt();
+  String seq_str = payload.substring(first_comma + 1, second_comma);
+  if (seq_str.length() == 0 || !isdigit((unsigned char)seq_str[0])) {
+    return;
+  }
+  char *endptr = NULL;
+  unsigned long parsed_seq = strtoul(seq_str.c_str(), &endptr, 10);
+  if (endptr == NULL || *endptr != '\0') {
+    return;
+  }
+
+  uint16_t seq = (uint16_t)(parsed_seq & 0xFFFFUL);
   last_rx_seq = seq;
   first_packet_received = true;
 
-  if (type == "CMD") {
-    // Formato: CMD,<seq>,<left_rad_s>,<right_rad_s>
-    if (second_comma < (int)payload.length()) {
-      int third_comma = payload.indexOf(',', second_comma + 1);
-      if (third_comma > second_comma) {
-        float req_l = payload.substring(second_comma + 1, third_comma).toFloat();
-        float req_r = payload.substring(third_comma + 1).toFloat();
-
-        if (isfinite(req_l) && isfinite(req_r)) {
-          if (req_l >  MAX_WHEEL_RAD_S) req_l =  MAX_WHEEL_RAD_S;
-          if (req_l < -MAX_WHEEL_RAD_S) req_l = -MAX_WHEEL_RAD_S;
-          if (req_r >  MAX_WHEEL_RAD_S) req_r =  MAX_WHEEL_RAD_S;
-          if (req_r < -MAX_WHEEL_RAD_S) req_r = -MAX_WHEEL_RAD_S;
-
-          if (current_safety_state == STATE_OK) {
-            target_left_rad_s  = req_l;
-            target_right_rad_s = req_r;
-          }
-          last_valid_cmd_ms = millis();
-        }
-      }
-    }
+  if (type == "HB") {
+    // Formato: $HB,<seq>*<CRC16>
+    last_valid_rx_ms = millis();
   } else if (type == "ESTOP") {
-    // Formato: ESTOP,<seq>,<reason>
-    cut_motor_power();
+    // Formato: $ESTOP,<seq>,<reason>*<CRC16>
+    last_valid_rx_ms = millis();
     current_safety_state = is_hw_estop_triggered()
         ? STATE_HARDWARE_ESTOP
         : STATE_ESTOP_PENDING_RESET;
-    last_valid_cmd_ms = millis();
     send_ack_stop(seq);
   } else if (type == "RESET") {
-    // Formato: RESET,<seq>
-    // Rearme em 5 passos: só permite se E-Stop físico estiver liberado E alvos zerados
-    bool hw_safe = !is_hw_estop_triggered();
-    if (hw_safe && fabsf(target_left_rad_s) < 0.01f && fabsf(target_right_rad_s) < 0.01f) {
-      reset_pid_state();
+    // Formato: $RESET,<seq>*<CRC16>
+    last_valid_rx_ms = millis();
+    if (!is_hw_estop_triggered()) {
       current_safety_state = STATE_OK;
-      last_valid_cmd_ms = millis();
       send_ack_reset(seq, true);
     } else {
+      current_safety_state = STATE_HARDWARE_ESTOP;
       send_ack_reset(seq, false);
     }
+  } else if (type == "CMD") {
+    // Pacote legado v1.0 ignorado silenciosamente (Spark MAX agora via USB-C na RPi)
+    last_valid_rx_ms = millis();
   }
 }
 
@@ -473,59 +483,9 @@ void process_serial_byte(char c, String &rx_buf) {
     return;
   }
   rx_buf += c;
-  if (rx_buf.length() > 120) {
+  if (rx_buf.length() > 140) {
     rx_buf = ""; // Previne estouro de buffer
   }
-}
-
-// ============================ LEITURA DE SENSORES ===========================
-void trigger_ultrasonic_nonblocking() {
-  digitalWrite(PIN_TRIG_SHARED, LOW);
-  delayMicroseconds(2);
-  digitalWrite(PIN_TRIG_SHARED, HIGH);
-  delayMicroseconds(10);
-  digitalWrite(PIN_TRIG_SHARED, LOW);
-}
-
-void get_ultrasonics_cm(int &cm_left, int &cm_right) {
-#if defined(ESP32)
-  portENTER_CRITICAL(&echo_mux);
-#else
-  noInterrupts();
-#endif
-  unsigned long dur_l  = echo_left_dur_us;
-  unsigned long rx_l   = echo_left_rx_us;
-  bool          val_l  = echo_left_valid;
-  unsigned long dur_r  = echo_right_dur_us;
-  unsigned long rx_r   = echo_right_rx_us;
-  bool          val_r  = echo_right_valid;
-  unsigned long now_us = micros();
-#if defined(ESP32)
-  portEXIT_CRITICAL(&echo_mux);
-#else
-  interrupts();
-#endif
-
-  cm_left  = 999;
-  cm_right = 999;
-
-  if (val_l && (now_us - rx_l) < 300000UL) {
-    cm_left = (int)((dur_l * 0.0343f) * 0.5f);
-  }
-  if (val_r && (now_us - rx_r) < 300000UL) {
-    cm_right = (int)((dur_r * 0.0343f) * 0.5f);
-  }
-}
-
-int read_battery_millivolts() {
-#if ENABLE_VBAT_ADC
-  int raw = analogRead(PIN_VBAT_ADC);
-  float v_adc = (raw / 4095.0f) * 3.3f;
-  return (int)(v_adc * VBAT_DIVIDER_RATIO * 1000.0f);
-#else
-  // Sem divisor ADC conectado nesta revisão KiCad (GPIO 32 livre para futura expansão)
-  return 12400;
-#endif
 }
 
 // ================================== SETUP ===================================
@@ -533,37 +493,14 @@ void setup() {
   Serial.begin(115200);
   Serial2.begin(115200, SERIAL_8N1, PIN_UART2_RX, PIN_UART2_TX);
 
-  rx_line_usb.reserve(128);
-  rx_line_uart2.reserve(128);
-
-#if defined(ESP32)
-  #if defined(ESP_ARDUINO_VERSION_MAJOR) && (ESP_ARDUINO_VERSION_MAJOR >= 3)
-    ledcAttachChannel(PIN_SPARK_L_PWM, SPARK_PWM_FREQ_HZ, SPARK_PWM_RES_BITS, LEDC_CH_LEFT);
-    ledcAttachChannel(PIN_SPARK_R_PWM, SPARK_PWM_FREQ_HZ, SPARK_PWM_RES_BITS, LEDC_CH_RIGHT);
-  #else
-    ledcSetup(LEDC_CH_LEFT,  SPARK_PWM_FREQ_HZ, SPARK_PWM_RES_BITS);
-    ledcSetup(LEDC_CH_RIGHT, SPARK_PWM_FREQ_HZ, SPARK_PWM_RES_BITS);
-    ledcAttachPin(PIN_SPARK_L_PWM, LEDC_CH_LEFT);
-    ledcAttachPin(PIN_SPARK_R_PWM, LEDC_CH_RIGHT);
-  #endif
-#endif
-
-  // Inputs dos Encoders KY-040 (pull-ups físicos no módulo KY-040)
-  pinMode(PIN_ENC_L_CLK, INPUT);
-  pinMode(PIN_ENC_L_DT,  INPUT);
-  pinMode(PIN_ENC_R_CLK, INPUT);
-  pinMode(PIN_ENC_R_DT,  INPUT);
-
-  prev_clk_l = digitalRead(PIN_ENC_L_CLK);
-  prev_clk_r = digitalRead(PIN_ENC_R_CLK);
-
-  attachInterrupt(digitalPinToInterrupt(PIN_ENC_L_CLK), isr_enc_left,  CHANGE);
-  attachInterrupt(digitalPinToInterrupt(PIN_ENC_R_CLK), isr_enc_right, CHANGE);
+  rx_line_usb.reserve(160);
+  rx_line_uart2.reserve(160);
 
   // Botão físico de emergência
   pinMode(PIN_ESTOP_HW, INPUT_PULLUP);
+  current_safety_state = is_hw_estop_triggered() ? STATE_HARDWARE_ESTOP : STATE_OK;
 
-  // Sensores ultrassônicos não-bloqueantes
+  // Sensores ultrassônicos não-bloqueantes (2x HC-SR04 frontais)
   pinMode(PIN_TRIG_SHARED, OUTPUT);
   digitalWrite(PIN_TRIG_SHARED, LOW);
   pinMode(PIN_ECHO_LEFT,  INPUT);
@@ -571,15 +508,25 @@ void setup() {
   attachInterrupt(digitalPinToInterrupt(PIN_ECHO_LEFT),  isr_echo_left,  CHANGE);
   attachInterrupt(digitalPinToInterrupt(PIN_ECHO_RIGHT), isr_echo_right, CHANGE);
 
-  cut_motor_power();
-  if (is_hw_estop_triggered()) {
-    current_safety_state = STATE_HARDWARE_ESTOP;
+  // Aguarda estabilização inicial de alimentação da IMU MPU6050 no cold boot
+  delay(50);
+
+  // Barramento I2C nativo a 400 kHz com timeout curto de 5 ms anti-travamento
+  Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
+  Wire.setClock(I2C_CLOCK_HZ);
+#if defined(ESP32)
+  Wire.setTimeOut(I2C_TIMEOUT_MS);
+#endif
+
+  if (init_or_reconnect_mpu6050()) {
+    read_mpu6050();
   }
+
   unsigned long boot_ms = millis();
-  last_valid_cmd_ms = boot_ms;
-  last_control_ms   = boot_ms;
-  last_telemetry_ms = boot_ms;
-  last_us_trig_ms   = boot_ms;
+  last_valid_rx_ms      = boot_ms;
+  last_telemetry_ms     = boot_ms;
+  last_us_trig_ms       = boot_ms;
+  last_imu_reconnect_ms = boot_ms;
 }
 
 // ================================== LOOP ====================================
@@ -594,76 +541,66 @@ void loop() {
 
   unsigned long now = millis();
 
-  // 2. Verificação da Camada de Segurança Física (BTN_E_STOP em GPIO 33)
+  // 2. Verificação determinística da Camada de Segurança Física (GPIO 33)
   if (is_hw_estop_triggered()) {
-    cut_motor_power();
     current_safety_state = STATE_HARDWARE_ESTOP;
   } else if (current_safety_state == STATE_HARDWARE_ESTOP) {
-    // Botão físico foi solto: transita para pendente de rearme explícito ($RESET)
+    // Botão físico liberado: exige comando explícito $RESET para rearmar
     current_safety_state = STATE_ESTOP_PENDING_RESET;
   }
 
-  // 3. Watchdog de Comunicação Serial (200 ms)
-  if (now - last_valid_cmd_ms > 200) {
-    cut_motor_power();
-    if (current_safety_state == STATE_OK) {
-      current_safety_state = STATE_WATCHDOG_TIMEOUT;
+  // 3. Tentativa leve de reconexão I2C da MPU6050 a cada 2 s caso desconectada
+  if (!imu_ok && (now - last_imu_reconnect_ms >= 2000UL)) {
+    last_imu_reconnect_ms = now;
+    if (init_or_reconnect_mpu6050()) {
+      read_mpu6050();
     }
   }
 
   // 4. Disparo periódico não-bloqueante dos 2x HC-SR04 a 10 Hz (100 ms)
-  if (now - last_us_trig_ms >= 100) {
+  if (now - last_us_trig_ms >= 100UL) {
     last_us_trig_ms = now;
     trigger_ultrasonic_nonblocking();
   }
 
-  // 5. Malha fechada PID + atualização Spark MAX 50 Hz (a cada 20 ms)
-  if (now - last_control_ms >= 20) {
-    float dt = (now - last_control_ms) / 1000.0f;
-    last_control_ms = now;
-    if (dt <= 0.0f || dt > 0.2f) dt = 0.02f;
-
-    long cur_l = 0;
-    long cur_r = 0;
-    read_encoder_ticks(cur_l, cur_r);
-
-    long dl = cur_l - prev_ticks_left;
-    long dr = cur_r - prev_ticks_right;
-    prev_ticks_left  = cur_l;
-    prev_ticks_right = cur_r;
-
-    float inst_l = ((float)dl / (float)TICKS_PER_REV) * 2.0f * 3.1415926f / dt;
-    float inst_r = ((float)dr / (float)TICKS_PER_REV) * 2.0f * 3.1415926f / dt;
-
-    // Filtro passa-baixa leve para amortecer quantização do encoder KY-040
-    current_speed_l_rad_s = 0.65f * current_speed_l_rad_s + 0.35f * inst_l;
-    current_speed_r_rad_s = 0.65f * current_speed_r_rad_s + 0.35f * inst_r;
-
-    apply_motor_speeds(target_left_rad_s, target_right_rad_s, dt);
-  }
-
-  // 6. Envio periódico de Telemetria a 30 Hz (a cada 33 ms)
-  if (now - last_telemetry_ms >= 33) {
+  // 5. Leitura da IMU MPU6050 (14 bytes @ 0x3B) e envio de $SENS a 30 Hz (33 ms)
+  if (now - last_telemetry_ms >= 33UL) {
     last_telemetry_ms = now;
     tx_seq++;
 
-    long t_left  = 0;
-    long t_right = 0;
-    read_encoder_ticks(t_left, t_right);
+    if (imu_ok) {
+      read_mpu6050();
+    }
 
-    int us_left_cm = 999, us_right_cm = 999;
+    int us_left_cm  = 999;
+    int us_right_cm = 999;
     get_ultrasonics_cm(us_left_cm, us_right_cm);
-    int dist_cm = (us_left_cm < us_right_cm) ? us_left_cm : us_right_cm;
-    int vbat_mv = read_battery_millivolts();
 
-    // Payload: TELEM,<seq>,<tL>,<tR>,<wL>,<wR>,<vbat>,<min_us_cm>,<status>,<usL_cm>,<usR_cm>
-    char payload_buf[128];
-    snprintf(payload_buf, sizeof(payload_buf),
-             "TELEM,%u,%ld,%ld,%.2f,%.2f,%d,%d,%u,%d,%d",
-             tx_seq, t_left, t_right,
-             current_speed_l_rad_s, current_speed_r_rad_s,
-             vbat_mv, dist_cm, current_safety_state, us_left_cm, us_right_cm);
+    uint8_t imu_flag = imu_ok ? 1U : 0U;
+    float ax = imu_ok ? imu_ax : 0.0f;
+    float ay = imu_ok ? imu_ay : 0.0f;
+    float az = imu_ok ? imu_az : 0.0f;
+    float gx = imu_ok ? imu_gx : 0.0f;
+    float gy = imu_ok ? imu_gy : 0.0f;
+    float gz = imu_ok ? imu_gz : 0.0f;
 
-    send_packet(String(payload_buf));
+    // Formato v2.0:
+    // $SENS,<seq>,<safety_state>,<us_left_cm>,<us_right_cm>,<imu_ok>,<ax>,<ay>,<az>,<gx>,<gy>,<gz>*<CRC16>\r\n
+    char payload_buf[160];
+    int len = snprintf(
+        payload_buf,
+        sizeof(payload_buf),
+        "SENS,%u,%u,%d,%d,%u,%.2f,%.2f,%.2f,%.3f,%.3f,%.3f",
+        (unsigned int)tx_seq,
+        (unsigned int)current_safety_state,
+        us_left_cm,
+        us_right_cm,
+        (unsigned int)imu_flag,
+        ax, ay, az,
+        gx, gy, gz);
+
+    if (len > 0 && len < (int)sizeof(payload_buf)) {
+      send_packet(payload_buf);
+    }
   }
 }

@@ -18,11 +18,12 @@ setup(
     zip_safe=True,
     maintainer='Joao Pedro',
     maintainer_email='jpcampos147@gmail.com',
-    description='Camada de hardware do AGV: comunicacao serial USB com microcontrolador, camera e bringup.',
+    description='HAL ROS 2 do AGV: driver USB-C Dual REV SPARK MAX (NEO v1.1), ponte ESP32 e sensores RPi.',
     license='MIT',
     tests_require=['pytest'],
     entry_points={
         'console_scripts': [
+            'sparkmax_driver = agv_hardware.sparkmax_driver_node:main',
             'serial_bridge = agv_hardware.serial_bridge_node:main',
             'rpi_sensors = agv_hardware.rpi_sensors_node:main',
         ],

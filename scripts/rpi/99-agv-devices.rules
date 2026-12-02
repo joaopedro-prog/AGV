@@ -31,3 +31,9 @@ SUBSYSTEM=="video4linux", ATTR{index}=="0", SYMLINK+="agv_cam", MODE="0666", GRO
 # 5. Acesso ao barramento I2C (MPU6050) e GPIO (Relés K1/K2)
 KERNEL=="i2c-[0-9]*", MODE="0660", GROUP="i2c"
 KERNEL=="gpiomem",    MODE="0660", GROUP="gpio"
+
+# 6. Controladores REV Robotics SPARK MAX via USB-C (STM32 CDC-ACM 0483:5740)
+#    CRITICO: ENV{ID_MM_DEVICE_IGNORE}="1" impede que o ModemManager do Ubuntu
+#    envie comandos AT e trave os SPARK MAX por ~15s na inicializacao.
+ATTRS{idVendor}=="0483", ATTRS{idProduct}=="5740", ENV{ID_MM_DEVICE_IGNORE}="1", ENV{ID_MM_PORT_IGNORE}="1"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="5740", MODE="0666", GROUP="dialout"

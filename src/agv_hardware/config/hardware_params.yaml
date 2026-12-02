@@ -1,55 +1,73 @@
 # ==============================================================================
-# CONFIGURAÇÕES FÍSICAS E DE PORTAS DO AGV ELETRON (ROBÔ REAL - RASPBERRY PI 3B)
+# CONFIGURAÇÕES FÍSICAS E DE PORTAS DO AGV ELETRON (ROBÔ REAL - RASPBERRY PI)
 # ==============================================================================
-# Alinhado ao Esquemático KiCad Rev 2.0 (SENAI - Projeto AGV)
+# Arquitetura Dual REV SPARK MAX USB-C (FW 24.0.x) + Motores REV NEO v1.1 (20:1)
+# + Hub Auxiliar ESP32 (2x HC-SR04 + E-Stop Físico GPIO 33 + IMU MPU6050 I2C)
 # ==============================================================================
+
+sparkmax_driver:
+  ros__parameters:
+    # --------------------------------------------------------------------------
+    # 1. CONTROLADORES REV SPARK MAX VIA 2 CABOS USB-C DIRETOS (0483:5740)
+    # --------------------------------------------------------------------------
+    left_can_id: 1                       # CAN ID gravado na Flash do SPARK MAX Esquerdo
+    right_can_id: 2                      # CAN ID gravado na Flash do SPARK MAX Direito
+    left_serial_port: "auto"             # "auto" descobre /dev/ttyACM* pelo CAN ID
+    right_serial_port: "auto"            # ou fixe "/dev/ttyACM0" / "/dev/ttyACM1"
+    baud_rate: 115200
+    serial_timeout: 0.005
+    auto_reconnect: true
+    require_both_motors: true
+
+    # --------------------------------------------------------------------------
+    # 2. CONSTANTES CINEMÁTICAS E FÍSICAS (FUSION 360 + REV NEO v1.1 20:1)
+    # --------------------------------------------------------------------------
+    wheel_radius: 0.0762                 # Raio da roda motriz de PU (152.4 mm diâmetro)
+    wheel_separation: 0.468              # Distância entre centros das rodas motrizes (m)
+    gear_ratio: 20.0                     # Redução mecânica 20:1 acoplada ao REV NEO v1.1
+    max_wheel_speed_rad_s: 15.0          # Velocidade angular máxima da roda (rad/s)
+    invert_left_motor: false
+    invert_right_motor: false
+    pid_slot: 0
+
+    # --------------------------------------------------------------------------
+    # 3. PROTEÇÃO ELÉTRICA, TÉRMICA E WATCHDOGS DE SEGURANÇA
+    # --------------------------------------------------------------------------
+    current_limit_a: 40.0                # Alerta/limite nominal de corrente (A)
+    warn_temp_c: 55.0                    # Temperatura de alerta do estator NEO (°C)
+    max_temp_c: 80.0                     # Corte térmico imediato (°C)
+    cmd_vel_timeout_sec: 0.5             # Watchdog de software para /cmd_vel
+    telemetry_timeout_sec: 0.25          # Invalida /odom se sem telemetria > 250 ms
+    publish_odom_tf: true
+    odom_frame_id: "odom"
+    base_frame_id: "base_link"
+
 
 serial_bridge:
   ros__parameters:
     # --------------------------------------------------------------------------
-    # 1. PORTA SERIAL DO MICROCONTROLADOR (ESP32 DevKit V1)
+    # 4. HUB AUXILIAR ESP32 (2x HC-SR04 + E-STOP FÍSICO + IMU MPU6050 400kHz)
     # --------------------------------------------------------------------------
-    # Opções comuns na Raspberry Pi 3B:
+    # Opções comuns na Raspberry Pi:
     #   - "/dev/agv_esp32" : Link simbólico persistente criado por scripts/rpi/99-agv-devices.rules
-    #   - "/dev/serial0"   : UART física GPIO (Pinos 8/10 da RPi <-> GPIO 16/17 do ESP32 no KiCad)
+    #   - "/dev/serial0"   : UART física GPIO (Pinos 8/10 da RPi <-> GPIO 16/17 do ESP32)
     #   - "/dev/ttyUSB0"   : Cabo USB direto no ESP32
     serial_port: "/dev/agv_esp32"
     baud_rate: 115200
-    serial_timeout: 0.02
+    serial_timeout: 0.01
     auto_reconnect: true
-    mock_serial_if_disconnected: false   # Produção real: nunca simular odometria sem MCU
-
-    # --------------------------------------------------------------------------
-    # 2. CONSTANTES FÍSICAS DO ROBÔ (FUSION 360 + KY-040 20:1)
-    # --------------------------------------------------------------------------
-    wheel_radius: 0.0762                 # Raio da roda motriz de PU (152.4 mm diâmetro)
-    wheel_separation: 0.468              # Distância entre centros das rodas motrizes (m)
-    encoder_ticks_per_rev: 800           # KY-040 (20 PPR x 2 bordas CHANGE) x redução 20:1 = 800
-    max_wheel_speed_rad_s: 15.0          # Velocidade angular máxima (rad/s)
-
-    # Inversão de sentido caso algum motor/encoder gire invertido no teste em cavalete
-    invert_left_motor: false
-    invert_right_motor: false
-    invert_left_encoder: false
-    invert_right_encoder: false
-
-    # --------------------------------------------------------------------------
-    # 3. PROTOCOLO SERIAL E SEGURANÇA
-    # --------------------------------------------------------------------------
-    command_format: "wheel_rad_s"
-    cmd_vel_timeout_sec: 0.5             # Watchdog de software (ESP32 corta hardware em 200ms)
-    publish_odom_tf: true
-    odom_frame_id: "odom"
-    base_frame_id: "base_link"
+    send_heartbeat: true
+    rx_timeout_sec: 0.5
     obstacle_stop_distance_m: 0.25       # Distância de parada dos 2x HC-SR04 (metros)
+    imu_frame_id: "base_link"
 
 
 rpi_sensors:
   ros__parameters:
     # --------------------------------------------------------------------------
-    # 4. GPIO DA RASPBERRY PI 3B (RELÉS K1/K2) E IMU MPU6050 I2C (KiCad Rev 2.0)
+    # 5. GPIO DA RASPBERRY PI (RELÉS 12V K1 VENTOINHA / K2 FITA LED)
     # --------------------------------------------------------------------------
-    enable_gpio: true                    # Ativa controle GPIO na RPi 3B (fallback seguro no PC)
+    enable_gpio: true                    # Ativa controle GPIO na RPi (fallback seguro no PC)
     poll_rate_hz: 20.0
     fan_relay_pin: 17                    # BCM 17 (Pino 11) -> CTRL_FAN -> Relé K1 Ventoinhas 12V
     led_relay_pin: 27                    # BCM 27 (Pino 13) -> CTRL_LED -> Relé K2 Fita LED 5050 12V
@@ -60,8 +78,9 @@ rpi_sensors:
     start_button_pin: -1
     obstacle_sensor_pin: -1
 
-    # IMU MPU6050 ligada em I2C BCM 2 (SDA) / BCM 3 (SCL) -> /dev/i2c-1
-    enable_imu: true
+    # MPU6050 agora é lida via I2C 400 kHz na ESP32 (serial_bridge -> /imu/data_raw),
+    # desabilitada na RPi para não gerar erro em /dev/i2c-1.
+    enable_imu: false
     i2c_bus: 1
     imu_address: 104                     # 0x68 em decimal
     imu_frame_id: "base_link"
@@ -70,10 +89,10 @@ rpi_sensors:
 /camera/v4l2_camera:
   ros__parameters:
     # --------------------------------------------------------------------------
-    # 5. CÂMERA CSI (bcm2835-v4l2) OU USB OTIMIZADA PARA RASPBERRY PI 3B
+    # 6. CÂMERA CSI (bcm2835-v4l2) OU USB OTIMIZADA PARA RASPBERRY PI
     # --------------------------------------------------------------------------
     video_device: "/dev/video0"          # /dev/video0 (CSI via v4l2 ou /dev/agv_cam USB)
-    image_size: [320, 240]               # Resolução enxuta conforme contrato (baixa latência RPi 3B)
+    image_size: [320, 240]               # Resolução enxuta conforme contrato (baixa latência)
     time_per_frame: [1, 15]              # 15 FPS estável para processamento OpenCV < 20ms
     camera_frame_id: "camera_link_optical"
 
@@ -81,7 +100,7 @@ rpi_sensors:
 rplidar_composition:
   ros__parameters:
     # --------------------------------------------------------------------------
-    # 6. SENSOR LIDAR 360° (RPLIDAR A1)
+    # 7. SENSOR LIDAR 360° (RPLIDAR A1)
     # --------------------------------------------------------------------------
     serial_port: "/dev/agv_lidar"        # Link udev persistente (ou "/dev/ttyUSB1")
     serial_baudrate: 115200

@@ -20,10 +20,12 @@ import threading
 import rclpy
 from rclpy.node import Node
 from geometry_msgs.msg import Twist
+from std_msgs.msg import String
 
 UDP_PORT = 9876
 WATCHDOG_TIMEOUT_SEC = 0.5
 RATE_HZ = 30.0
+ZERO_EPS = 1e-4
 
 
 class JoyTeleopReceiver(Node):
@@ -31,10 +33,15 @@ class JoyTeleopReceiver(Node):
         super().__init__('joy_teleop_receiver')
         
         self.publisher_ = self.create_publisher(Twist, '/cmd_vel_joy', 10)
+        self.pub_emergency_ = self.create_publisher(Twist, '/cmd_vel_emergency', 10)
+        self.pub_cmd_ = self.create_publisher(String, '/agv/command', 10)
+        self.sub_state_ = self.create_subscription(String, '/agv/state', self._state_cb, 10)
         
         self.target_linear_x = 0.0
         self.target_angular_z = 0.0
         self.emergency_stop = False
+        self._last_emergency_stop = False
+        self.agv_state = 'IDLE'
         self.last_packet_time = 0.0
         self.is_active = False
         self.running = True
@@ -52,10 +59,13 @@ class JoyTeleopReceiver(Node):
         
         self.get_logger().info("==================================================")
         self.get_logger().info(" [TELEOP JOY RECEIVER] Ativo e pronto!")
-        self.get_logger().info(f" -> Entrada 1: Pipe stdin em tempo real")
+        self.get_logger().info(" -> Entrada 1: Pipe stdin em tempo real")
         self.get_logger().info(f" -> Entrada 2: UDP 0.0.0.0:{UDP_PORT} (Robo Real Wi-Fi)")
-        self.get_logger().info(" -> Publicando em: /cmd_vel_joy (Prioridade 100)")
+        self.get_logger().info(" -> Publicando em: /cmd_vel_joy (Prioridade 100 | Auto-Release em Neutro)")
         self.get_logger().info("==================================================")
+
+    def _state_cb(self, msg: String):
+        self.agv_state = msg.data
 
     def _stdin_loop(self):
         try:
@@ -117,17 +127,41 @@ class JoyTeleopReceiver(Node):
         now = time.time()
         time_since_last = now - self.last_packet_time
 
-        # Watchdog ou Parada de Emergência
-        if self.emergency_stop or time_since_last > WATCHDOG_TIMEOUT_SEC:
+        # 1. Parada de Emergência explícita (botão B): usa canal de prioridade 255 + STOP
+        if self.emergency_stop:
+            stop_twist = Twist()
+            self.pub_emergency_.publish(stop_twist)
+            if not self._last_emergency_stop:
+                cmd = String()
+                cmd.data = 'STOP'
+                self.pub_cmd_.publish(cmd)
+                self.get_logger().warn("[TELEOP] >> PARADA DE EMERGENCIA (PRIO 255) ATIVA! <<")
+            self._last_emergency_stop = True
+            self.is_active = False
+            return
+        self._last_emergency_stop = False
+
+        # 2. Watchdog de perda de pacote: libera o canal com 1 pulso de parada se estava em movimento manual
+        if time_since_last > WATCHDOG_TIMEOUT_SEC:
             if self.is_active:
-                stop_twist = Twist()
-                self.publisher_.publish(stop_twist)
+                if self.agv_state != 'EM_MOVIMENTO':
+                    self.publisher_.publish(Twist())
                 self.is_active = False
-                if self.emergency_stop:
-                    self.get_logger().warn("[TELEOP] >> PARADA DE EMERGENCIA ATIVA! <<")
             return
 
-        # Publica velocidade atual do joystick
+        # 3. Analógicos soltos em neutro (0.0, 0.0):
+        #    NÃO publicar zeros continuamente em /cmd_vel_joy!
+        #    Envia no máximo 1 pulso de parada (se não estiver em modo autônomo) e libera
+        #    imediatamente o twist_mux para que /cmd_vel_line (prioridade 30) volte a atuar.
+        is_moving = (abs(self.target_linear_x) > ZERO_EPS) or (abs(self.target_angular_z) > ZERO_EPS)
+        if not is_moving:
+            if self.is_active:
+                if self.agv_state != 'EM_MOVIMENTO':
+                    self.publisher_.publish(Twist())
+                self.is_active = False
+            return
+
+        # 4. Operador movendo o joystick: publica em /cmd_vel_joy (prioridade 100 assume)
         twist = Twist()
         twist.linear.x = self.target_linear_x
         twist.angular.z = self.target_angular_z

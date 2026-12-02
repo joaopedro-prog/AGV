@@ -13,16 +13,19 @@ Responsabilidades:
    - /agv/obstacle_detected (Alerta de obstáculo)
    - /imu/data_raw (Acelerômetro + Giroscópio MPU6050 I2C)
    - /agv/ultrasonic_left e /agv/ultrasonic_right (2x HC-SR04 Frontais)
+   - /agv/motors_telemetry (Telemetria 20 Hz dos 2 motores REV NEO + SPARK MAX USB CAN ID 1 & 2)
    - /agv/line_debug_image e /camera/image_raw (Stream MJPEG ao vivo na porta 8080)
 2. Publica comandos do operador:
    - /agv/command: START / STOP
    - /cmd_vel_emergency: Parada imediata prioridade 255
    - /cmd_vel_joy: Teleoperação manual prioridade 100
-   - Chama serviço /agv/reset_emergency para procedimento de rearme em 5 passos
+   - Chama serviços /agv/reset_emergency, /agv/clear_motor_faults,
+     /agv/identify_left_motor e /agv/identify_right_motor
 3. Servidor HTTP multi-thread em http://0.0.0.0:8080 (API REST + MJPEG Stream).
 """
 
 from collections import deque
+import copy
 import http.server
 import json
 import math
@@ -33,7 +36,7 @@ import struct
 import threading
 import time
 import urllib.parse
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 import rclpy
 from rclpy.node import Node
@@ -61,8 +64,29 @@ class ThreadingHTTPServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
 class DashboardNode(Node):
     WHEEL_RADIUS = 0.0762
     WHEEL_SEPARATION = 0.468
+    GEAR_RATIO = 20.0
+    NEO_FREE_SPEED_RPM = 5676.0
+    NEO_KT_NM_PER_A = 0.0181
     HISTORY_RATE_HZ = 10.0
     HISTORY_MAX_LEN = 600
+    SPARKMAX_FAULT_BITS = (
+        (0, 'Brownout'),
+        (1, 'Overcurrent'),
+        (2, 'IWDTReset'),
+        (3, 'MotorFault'),
+        (4, 'SensorFault'),
+        (5, 'Stall'),
+        (6, 'EEPROMCRC'),
+        (7, 'Reserved7'),
+        (8, 'CANTX'),
+        (9, 'CANRX'),
+        (10, 'HasReset'),
+        (11, 'DRVFault'),
+        (12, 'OtherFault'),
+        (13, 'SoftLimitFwd'),
+        (14, 'SoftLimitRev'),
+        (15, 'HardLimit'),
+    )
 
     def __init__(self):
         super().__init__('agv_dashboard_node')
@@ -72,6 +96,7 @@ class DashboardNode(Node):
 
         self._lock = threading.Lock()
         self.start_time = time.monotonic()
+        self._last_history_tick_time = self.start_time
         self.last_cam_time = 0.0
         self.last_debug_cam_time = 0.0
         self.last_imu_time = 0.0
@@ -84,9 +109,23 @@ class DashboardNode(Node):
         self.last_cmd_mux_time = 0.0
         self.last_joint_time = 0.0
         self.last_hw_time = 0.0
+        self.last_motors_time = 0.0
         self.last_state_time = 0.0
         self.last_relay_status_time = 0.0
+        self.last_web_teleop_time = 0.0
+        self._teleop_was_active = False
         self._has_joint_vel = False
+
+        # Estado integrador/térmico do fallback físico para simulação Gazebo
+        self._sim_energy_wh = 0.0
+        self._sim_pos_rot_l = 0.0
+        self._sim_pos_rot_r = 0.0
+        self._sim_temp_l = 28.0
+        self._sim_temp_r = 28.0
+        self._sim_prev_wl_rads = 0.0
+        self._sim_prev_wr_rads = 0.0
+        self._sim_iaccum_l = 0.0
+        self._sim_iaccum_r = 0.0
 
         self.latest_raw_jpeg: Optional[bytes] = None
         self.latest_debug_jpeg: Optional[bytes] = None
@@ -95,6 +134,7 @@ class DashboardNode(Node):
         self._log_seq: int = 0
         self.robot_hostname: str = socket.gethostname()
         self.deploy_info: Dict[str, Any] = self._load_deploy_info()
+        self.motors_state: Dict[str, Any] = self._make_default_motors_block()
 
         # Estado interno de telemetria
         self.telemetry: Dict[str, Any] = {
@@ -159,6 +199,25 @@ class DashboardNode(Node):
             'target_lin_raw': 0.0,
             'motion_accel': 0.0,
             'motion_jerk': 0.0,
+            # Motores Brushless REV NEO + SPARK MAX (CAN ID 1 Esq / CAN ID 2 Dir)
+            'm_l_target_rpm': 0.0,
+            'm_l_actual_rpm': 0.0,
+            'm_l_current_a': 0.0,
+            'm_l_voltage_v': 12.0,
+            'm_l_temp_c': 28.0,
+            'm_l_duty_pct': 0.0,
+            'm_l_power_w': 0.0,
+            'm_l_torque_nm': 0.0,
+            'm_l_iaccum': 0.0,
+            'm_r_target_rpm': 0.0,
+            'm_r_actual_rpm': 0.0,
+            'm_r_current_a': 0.0,
+            'm_r_voltage_v': 12.0,
+            'm_r_temp_c': 28.0,
+            'm_r_duty_pct': 0.0,
+            'm_r_power_w': 0.0,
+            'm_r_torque_nm': 0.0,
+            'm_r_iaccum': 0.0,
         }
 
         # Subscribers básicos
@@ -168,6 +227,12 @@ class DashboardNode(Node):
         self.sub_error = self.create_subscription(Vector3, '/agv/line_error', self._error_cb, 10)
         self.sub_odom = self.create_subscription(Odometry, '/odom', self._odom_cb, 10)
         self.sub_hw = self.create_subscription(String, '/agv/hardware_status', self._hw_cb, 10)
+        self.sub_esp32_safety = self.create_subscription(
+            String, '/agv/esp32_safety_status', self._esp32_safety_cb, 10
+        )
+        self.sub_motors = self.create_subscription(
+            String, '/agv/motors_telemetry', self._motors_telemetry_cb, 10
+        )
         self.sub_relay_status = self.create_subscription(String, '/agv/relay_status', self._relay_status_cb, 10)
         self.sub_motion_profile = self.create_subscription(
             String, '/agv/motion_profile_status', self._motion_profile_cb, 10
@@ -202,8 +267,11 @@ class DashboardNode(Node):
         self.pub_relay_cmd = self.create_publisher(String, '/agv/relay_command', 10)
         self.pub_motion_profile = self.create_publisher(String, '/agv/motion_profile_command', 10)
 
-        # Service Client de Rearme
+        # Service Clients de Rearme e Diagnóstico SPARK MAX
         self.cli_reset = self.create_client(Trigger, '/agv/reset_emergency')
+        self.cli_clear_motor_faults = self.create_client(Trigger, '/agv/clear_motor_faults')
+        self.cli_identify_left = self.create_client(Trigger, '/agv/identify_left_motor')
+        self.cli_identify_right = self.create_client(Trigger, '/agv/identify_right_motor')
 
         # Timer 10 Hz de amostragem histórica para os gráficos de escopo
         self.history_timer = self.create_timer(1.0 / self.HISTORY_RATE_HZ, self._record_history_tick)
@@ -213,8 +281,159 @@ class DashboardNode(Node):
 
         self.get_logger().info(
             f'Dashboard Web Completo AGV iniciado na porta {self.port} '
-            f'(API REST + MJPEG + IMU + 2x Ultrassônicos | OpenCV={HAS_CV2})!'
+            f'(API REST + MJPEG + SPARK MAX Dual NEO + IMU + 2x Ultrassônicos | OpenCV={HAS_CV2})!'
         )
+
+    @staticmethod
+    def _make_default_motor_dict(can_id: int) -> Dict[str, Any]:
+        return {
+            'can_id': int(can_id),
+            'port': '--',
+            'connected': False,
+            'firmware': '24.0.x',
+            'target_rpm': 0.0,
+            'actual_rpm': 0.0,
+            'rpm_error': 0.0,
+            'target_wheel_rad_s': 0.0,
+            'actual_wheel_rad_s': 0.0,
+            'wheel_speed_m_s': 0.0,
+            'position_rot': 0.0,
+            'wheel_distance_m': 0.0,
+            'duty_cycle': 0.0,
+            'bus_voltage_v': 12.0,
+            'applied_voltage_v': 0.0,
+            'current_a': 0.0,
+            'power_w': 0.0,
+            'temperature_c': 28.0,
+            'torque_nm': 0.0,
+            'i_accum': 0.0,
+            'inverted': False,
+            'idle_mode': 'BRAKE',
+            'faults_mask': 0,
+            'sticky_faults_mask': 0,
+            'active_faults': [],
+            'sticky_faults': [],
+        }
+
+    def _make_default_motors_block(self) -> Dict[str, Any]:
+        return {
+            'driver_mode': 'sparkmax_usb',
+            'firmware_target': '24.0.x',
+            'both_connected': False,
+            'estop_blocked': False,
+            'gear_ratio': self.GEAR_RATIO,
+            'wheel_radius_m': self.WHEEL_RADIUS,
+            'total_current_a': 0.0,
+            'total_power_w': 0.0,
+            'avg_bus_voltage_v': 12.0,
+            'energy_wh': 0.0,
+            'left': self._make_default_motor_dict(1),
+            'right': self._make_default_motor_dict(2),
+        }
+
+    @classmethod
+    def _decode_fault_mask(cls, mask: int) -> List[str]:
+        m = int(mask) & 0xFFFF
+        if m == 0:
+            return []
+        return [name for bit, name in cls.SPARKMAX_FAULT_BITS if (m >> bit) & 1]
+
+    def _normalize_motor_side(
+        self, raw: Any, can_id: int, gear_ratio: float, wheel_radius: float
+    ) -> Dict[str, Any]:
+        base = self._make_default_motor_dict(can_id)
+        if not isinstance(raw, dict):
+            return base
+        base['can_id'] = int(raw.get('can_id', can_id))
+        base['port'] = str(raw.get('port', '--') or '--')
+        base['connected'] = bool(raw.get('connected', False))
+        base['firmware'] = str(raw.get('firmware', '24.0.x') or '24.0.x')
+
+        t_rpm = float(raw.get('target_rpm', 0.0) or 0.0)
+        a_rpm = float(raw.get('actual_rpm', 0.0) or 0.0)
+        base['target_rpm'] = round(t_rpm, 1)
+        base['actual_rpm'] = round(a_rpm, 1)
+        base['rpm_error'] = round(float(raw.get('rpm_error', t_rpm - a_rpm)), 1)
+
+        rad_per_rpm = (2.0 * math.pi) / (60.0 * max(1e-6, gear_ratio))
+        t_wrads = float(raw.get('target_wheel_rad_s', t_rpm * rad_per_rpm))
+        a_wrads = float(raw.get('actual_wheel_rad_s', a_rpm * rad_per_rpm))
+        w_ms = float(raw.get('wheel_speed_m_s', a_wrads * wheel_radius))
+        pos_rot = float(raw.get('position_rot', 0.0) or 0.0)
+        dist_m = float(
+            raw.get(
+                'wheel_distance_m',
+                (pos_rot / max(1e-6, gear_ratio)) * (2.0 * math.pi * wheel_radius),
+            )
+        )
+
+        duty = float(raw.get('duty_cycle', 0.0) or 0.0)
+        vbus = float(raw.get('bus_voltage_v', 12.0) or 0.0)
+        vapp = float(raw.get('applied_voltage_v', duty * vbus))
+        cur = max(0.0, float(raw.get('current_a', 0.0) or 0.0))
+        pwr = float(raw.get('power_w', abs(vapp) * cur))
+        temp_c = float(raw.get('temperature_c', 28.0) or 28.0)
+        trq = float(raw.get('torque_nm', self.NEO_KT_NM_PER_A * cur * gear_ratio))
+        i_acc = float(raw.get('i_accum', 0.0) or 0.0)
+
+        f_mask = int(raw.get('faults_mask', 0) or 0) & 0xFFFF
+        sf_mask = int(raw.get('sticky_faults_mask', 0) or 0) & 0xFFFF
+        act_list = raw.get('active_faults')
+        stk_list = raw.get('sticky_faults')
+
+        base['target_wheel_rad_s'] = round(t_wrads, 3)
+        base['actual_wheel_rad_s'] = round(a_wrads, 3)
+        base['wheel_speed_m_s'] = round(w_ms, 3)
+        base['position_rot'] = round(pos_rot, 2)
+        base['wheel_distance_m'] = round(dist_m, 3)
+        base['duty_cycle'] = round(duty, 4)
+        base['bus_voltage_v'] = round(vbus, 2)
+        base['applied_voltage_v'] = round(vapp, 2)
+        base['current_a'] = round(cur, 2)
+        base['power_w'] = round(pwr, 2)
+        base['temperature_c'] = round(temp_c, 1)
+        base['torque_nm'] = round(trq, 3)
+        base['i_accum'] = round(i_acc, 4)
+        base['inverted'] = bool(raw.get('inverted', False))
+        idle_raw = str(raw.get('idle_mode', 'BRAKE') or 'BRAKE').upper()
+        base['idle_mode'] = 'COAST' if 'COAST' in idle_raw else 'BRAKE'
+        base['faults_mask'] = f_mask
+        base['sticky_faults_mask'] = sf_mask
+        base['active_faults'] = (
+            [str(x) for x in act_list]
+            if isinstance(act_list, list) and (len(act_list) > 0 or f_mask == 0)
+            else self._decode_fault_mask(f_mask)
+        )
+        base['sticky_faults'] = (
+            [str(x) for x in stk_list]
+            if isinstance(stk_list, list) and (len(stk_list) > 0 or sf_mask == 0)
+            else self._decode_fault_mask(sf_mask)
+        )
+        return base
+
+    def _sync_flat_motor_telemetry(self):
+        l_m = self.motors_state['left']
+        r_m = self.motors_state['right']
+        t = self.telemetry
+        t['m_l_target_rpm'] = float(l_m['target_rpm'])
+        t['m_l_actual_rpm'] = float(l_m['actual_rpm'])
+        t['m_l_current_a'] = float(l_m['current_a'])
+        t['m_l_voltage_v'] = float(l_m['bus_voltage_v'])
+        t['m_l_temp_c'] = float(l_m['temperature_c'])
+        t['m_l_duty_pct'] = round(float(l_m['duty_cycle']) * 100.0, 2)
+        t['m_l_power_w'] = float(l_m['power_w'])
+        t['m_l_torque_nm'] = float(l_m['torque_nm'])
+        t['m_l_iaccum'] = float(l_m['i_accum'])
+
+        t['m_r_target_rpm'] = float(r_m['target_rpm'])
+        t['m_r_actual_rpm'] = float(r_m['actual_rpm'])
+        t['m_r_current_a'] = float(r_m['current_a'])
+        t['m_r_voltage_v'] = float(r_m['bus_voltage_v'])
+        t['m_r_temp_c'] = float(r_m['temperature_c'])
+        t['m_r_duty_pct'] = round(float(r_m['duty_cycle']) * 100.0, 2)
+        t['m_r_power_w'] = float(r_m['power_w'])
+        t['m_r_torque_nm'] = float(r_m['torque_nm'])
+        t['m_r_iaccum'] = float(r_m['i_accum'])
 
     def _state_cb(self, msg: String):
         with self._lock:
@@ -324,12 +543,248 @@ class DashboardNode(Node):
             data = json.loads(msg.data)
             with self._lock:
                 self.last_hw_time = time.monotonic()
-                self.telemetry['serial_connected'] = data.get('serial_connected', False)
-                self.telemetry['odometry_valid'] = data.get('odometry_valid', False)
-                self.telemetry['safety_state'] = data.get('safety_state', 'UNKNOWN')
-                self.telemetry['crc_errors'] = data.get('crc_errors', 0)
+                if 'serial_connected' in data:
+                    self.telemetry['serial_connected'] = bool(data['serial_connected'])
+                elif 'esp32_connected' in data:
+                    self.telemetry['serial_connected'] = bool(data['esp32_connected'])
+                elif 'both_connected' in data and not self.telemetry['serial_connected']:
+                    self.telemetry['serial_connected'] = bool(data['both_connected'])
+                if 'odometry_valid' in data:
+                    self.telemetry['odometry_valid'] = bool(data['odometry_valid'])
+                if 'safety_state' in data:
+                    self.telemetry['safety_state'] = str(data['safety_state'])
+                if 'crc_errors' in data:
+                    self.telemetry['crc_errors'] = int(data['crc_errors'])
         except Exception:
             pass
+
+    def _esp32_safety_cb(self, msg: String):
+        try:
+            data = json.loads(msg.data)
+            with self._lock:
+                self.last_hw_time = time.monotonic()
+                if 'serial_connected' in data:
+                    self.telemetry['serial_connected'] = bool(data['serial_connected'])
+                elif 'connected' in data:
+                    self.telemetry['serial_connected'] = bool(data['connected'])
+                if 'safety_state' in data:
+                    self.telemetry['safety_state'] = str(data['safety_state'])
+                if 'crc_errors' in data:
+                    self.telemetry['crc_errors'] = int(data['crc_errors'])
+        except Exception:
+            pass
+
+    def _motors_telemetry_cb(self, msg: String):
+        try:
+            data = json.loads(msg.data)
+            if not isinstance(data, dict):
+                return
+            now = time.monotonic()
+            gear = float(data.get('gear_ratio', self.GEAR_RATIO) or self.GEAR_RATIO)
+            wrad = float(data.get('wheel_radius_m', self.WHEEL_RADIUS) or self.WHEEL_RADIUS)
+            left = self._normalize_motor_side(data.get('left'), 1, gear, wrad)
+            right = self._normalize_motor_side(data.get('right'), 2, gear, wrad)
+
+            tot_cur = float(data.get('total_current_a', left['current_a'] + right['current_a']))
+            tot_pwr = float(data.get('total_power_w', left['power_w'] + right['power_w']))
+            conn_buses = [
+                m['bus_voltage_v'] for m in (left, right)
+                if m['connected'] and m['bus_voltage_v'] > 0.5
+            ]
+            default_vbus = (sum(conn_buses) / len(conn_buses)) if conn_buses else 12.0
+            avg_vbus = float(data.get('avg_bus_voltage_v', default_vbus))
+            energy_wh = float(data.get('energy_wh', self.motors_state.get('energy_wh', 0.0)))
+
+            with self._lock:
+                self.last_motors_time = now
+                self.motors_state = {
+                    'driver_mode': str(data.get('driver_mode', 'sparkmax_usb') or 'sparkmax_usb'),
+                    'firmware_target': str(data.get('firmware_target', '24.0.x') or '24.0.x'),
+                    'both_connected': bool(
+                        data.get('both_connected', left['connected'] and right['connected'])
+                    ),
+                    'estop_blocked': bool(data.get('estop_blocked', False)),
+                    'gear_ratio': round(gear, 3),
+                    'wheel_radius_m': round(wrad, 4),
+                    'total_current_a': round(tot_cur, 2),
+                    'total_power_w': round(tot_pwr, 2),
+                    'avg_bus_voltage_v': round(avg_vbus, 2),
+                    'energy_wh': round(energy_wh, 4),
+                    'left': left,
+                    'right': right,
+                }
+                self._sync_flat_motor_telemetry()
+        except Exception:
+            pass
+
+    def _update_motors_fallback_or_timeout(self, now: float, dt: float):
+        """Fallback físico inteligente para simulação Gazebo ou marcação de timeout USB."""
+        if (now - self.last_motors_time) <= 2.0:
+            return
+
+        sim_active = ((now - self.last_odom_time) < 2.5) or ((now - self.last_joint_time) < 2.5)
+        if not sim_active:
+            if self.motors_state.get('both_connected') or (
+                self.motors_state['left'].get('connected')
+                or self.motors_state['right'].get('connected')
+            ):
+                self.motors_state['both_connected'] = False
+                self.motors_state['left']['connected'] = False
+                self.motors_state['right']['connected'] = False
+                self._sync_flat_motor_telemetry()
+            return
+
+        gear = self.GEAR_RATIO
+        wrad = self.WHEEL_RADIUS
+        rpm_per_wheel_rads = (60.0 / (2.0 * math.pi)) * gear
+
+        estop_blocked = (
+            self.telemetry.get('state') == 'HARDWARE_ESTOP_ACTIVE'
+            or self.telemetry.get('safety_state') == 'ESTOP'
+        )
+
+        t_wl_rads = 0.0 if estop_blocked else float(self.telemetry['cmd_wheel_left_rad_s'])
+        t_wr_rads = 0.0 if estop_blocked else float(self.telemetry['cmd_wheel_right_rad_s'])
+        a_wl_rads = float(self.telemetry['real_wheel_left_rad_s'])
+        a_wr_rads = float(self.telemetry['real_wheel_right_rad_s'])
+
+        t_rpm_l = t_wl_rads * rpm_per_wheel_rads
+        t_rpm_r = t_wr_rads * rpm_per_wheel_rads
+        a_rpm_l = a_wl_rads * rpm_per_wheel_rads
+        a_rpm_r = a_wr_rads * rpm_per_wheel_rads
+
+        err_rpm_l = t_rpm_l - a_rpm_l
+        err_rpm_r = t_rpm_r - a_rpm_r
+
+        alpha_wl = (a_wl_rads - self._sim_prev_wl_rads) / max(0.02, dt)
+        alpha_wr = (a_wr_rads - self._sim_prev_wr_rads) / max(0.02, dt)
+        self._sim_prev_wl_rads = a_wl_rads
+        self._sim_prev_wr_rads = a_wr_rads
+
+        def calc_phase_current(t_rpm: float, a_rpm: float, alpha_w: float) -> float:
+            if estop_blocked:
+                return 0.0
+            if abs(a_rpm) > 3.0 or abs(t_rpm) > 3.0:
+                cur = (
+                    0.80
+                    + 0.0016 * abs(a_rpm)
+                    + 0.42 * abs(alpha_w)
+                    + 0.0022 * abs(t_rpm - a_rpm)
+                )
+                return min(40.0, max(0.0, cur))
+            return 0.12
+
+        cur_l = calc_phase_current(t_rpm_l, a_rpm_l, alpha_wl)
+        cur_r = calc_phase_current(t_rpm_r, a_rpm_r, alpha_wr)
+        tot_cur = cur_l + cur_r
+
+        vbus = max(9.5, 12.4 - 0.035 * tot_cur)
+        duty_l = 0.0 if estop_blocked else max(-1.0, min(1.0, a_rpm_l / self.NEO_FREE_SPEED_RPM))
+        duty_r = 0.0 if estop_blocked else max(-1.0, min(1.0, a_rpm_r / self.NEO_FREE_SPEED_RPM))
+        vapp_l = duty_l * vbus
+        vapp_r = duty_r * vbus
+
+        pwr_l = max(abs(vapp_l) * cur_l, 0.06 * cur_l * cur_l) if not estop_blocked else 0.0
+        pwr_r = max(abs(vapp_r) * cur_r, 0.06 * cur_r * cur_r) if not estop_blocked else 0.0
+        tot_pwr = pwr_l + pwr_r
+        self._sim_energy_wh += tot_pwr * (dt / 3600.0)
+
+        self._sim_pos_rot_l += (a_rpm_l / 60.0) * dt
+        self._sim_pos_rot_r += (a_rpm_r / 60.0) * dt
+        dist_l = (self._sim_pos_rot_l / gear) * (2.0 * math.pi * wrad)
+        dist_r = (self._sim_pos_rot_r / gear) * (2.0 * math.pi * wrad)
+
+        if estop_blocked or (abs(t_rpm_l) < 1.0 and abs(a_rpm_l) < 1.0):
+            self._sim_iaccum_l *= 0.80
+        else:
+            self._sim_iaccum_l = max(-5.0, min(5.0, 0.92 * self._sim_iaccum_l + 0.0018 * err_rpm_l))
+
+        if estop_blocked or (abs(t_rpm_r) < 1.0 and abs(a_rpm_r) < 1.0):
+            self._sim_iaccum_r *= 0.80
+        else:
+            self._sim_iaccum_r = max(-5.0, min(5.0, 0.92 * self._sim_iaccum_r + 0.0018 * err_rpm_r))
+
+        # Modelo térmico de 1ª ordem (28°C ambiente aquecendo suavemente com I²)
+        t_amb = 28.0
+        tau_s = 32.0
+        self._sim_temp_l += (((t_amb + 0.085 * (cur_l ** 2)) - self._sim_temp_l) / tau_s) * dt
+        self._sim_temp_r += (((t_amb + 0.085 * (cur_r ** 2)) - self._sim_temp_r) / tau_s) * dt
+
+        prev_l = self.motors_state.get('left', {})
+        prev_r = self.motors_state.get('right', {})
+
+        left_sim = {
+            'can_id': 1,
+            'port': 'SIM_GAZEBO',
+            'connected': True,
+            'firmware': '24.0.x',
+            'target_rpm': round(t_rpm_l, 1),
+            'actual_rpm': round(a_rpm_l, 1),
+            'rpm_error': round(err_rpm_l, 1),
+            'target_wheel_rad_s': round(t_wl_rads, 3),
+            'actual_wheel_rad_s': round(a_wl_rads, 3),
+            'wheel_speed_m_s': round(a_wl_rads * wrad, 3),
+            'position_rot': round(self._sim_pos_rot_l, 2),
+            'wheel_distance_m': round(dist_l, 3),
+            'duty_cycle': round(duty_l, 4),
+            'bus_voltage_v': round(vbus, 2),
+            'applied_voltage_v': round(vapp_l, 2),
+            'current_a': round(cur_l, 2),
+            'power_w': round(pwr_l, 2),
+            'temperature_c': round(self._sim_temp_l, 1),
+            'torque_nm': round(self.NEO_KT_NM_PER_A * cur_l * gear, 3),
+            'i_accum': round(self._sim_iaccum_l, 4),
+            'inverted': False,
+            'idle_mode': 'BRAKE',
+            'faults_mask': int(prev_l.get('faults_mask', 0)),
+            'sticky_faults_mask': int(prev_l.get('sticky_faults_mask', 0)),
+            'active_faults': list(prev_l.get('active_faults', [])),
+            'sticky_faults': list(prev_l.get('sticky_faults', [])),
+        }
+        right_sim = {
+            'can_id': 2,
+            'port': 'SIM_GAZEBO',
+            'connected': True,
+            'firmware': '24.0.x',
+            'target_rpm': round(t_rpm_r, 1),
+            'actual_rpm': round(a_rpm_r, 1),
+            'rpm_error': round(err_rpm_r, 1),
+            'target_wheel_rad_s': round(t_wr_rads, 3),
+            'actual_wheel_rad_s': round(a_wr_rads, 3),
+            'wheel_speed_m_s': round(a_wr_rads * wrad, 3),
+            'position_rot': round(self._sim_pos_rot_r, 2),
+            'wheel_distance_m': round(dist_r, 3),
+            'duty_cycle': round(duty_r, 4),
+            'bus_voltage_v': round(vbus, 2),
+            'applied_voltage_v': round(vapp_r, 2),
+            'current_a': round(cur_r, 2),
+            'power_w': round(pwr_r, 2),
+            'temperature_c': round(self._sim_temp_r, 1),
+            'torque_nm': round(self.NEO_KT_NM_PER_A * cur_r * gear, 3),
+            'i_accum': round(self._sim_iaccum_r, 4),
+            'inverted': True,
+            'idle_mode': 'BRAKE',
+            'faults_mask': int(prev_r.get('faults_mask', 0)),
+            'sticky_faults_mask': int(prev_r.get('sticky_faults_mask', 0)),
+            'active_faults': list(prev_r.get('active_faults', [])),
+            'sticky_faults': list(prev_r.get('sticky_faults', [])),
+        }
+
+        self.motors_state = {
+            'driver_mode': 'gazebo_sim_emulated',
+            'firmware_target': '24.0.x',
+            'both_connected': True,
+            'estop_blocked': bool(estop_blocked),
+            'gear_ratio': gear,
+            'wheel_radius_m': wrad,
+            'total_current_a': round(tot_cur, 2),
+            'total_power_w': round(tot_pwr, 2),
+            'avg_bus_voltage_v': round(vbus, 2),
+            'energy_wh': round(self._sim_energy_wh, 4),
+            'left': left_sim,
+            'right': right_sim,
+        }
+        self._sync_flat_motor_telemetry()
 
     def _relay_status_cb(self, msg: String):
         try:
@@ -457,6 +912,9 @@ class DashboardNode(Node):
     def _record_history_tick(self):
         now = time.monotonic()
         with self._lock:
+            dt = max(0.01, min(0.5, now - self._last_history_tick_time))
+            self._last_history_tick_time = now
+
             if (now - self.last_cmd_mux_time) > 0.8 and (
                 self.telemetry['cmd_mux_lin'] != 0.0 or self.telemetry['cmd_mux_ang'] != 0.0
             ):
@@ -469,6 +927,8 @@ class DashboardNode(Node):
             if (now - self.last_cmd_joy_time) > 0.8:
                 self.telemetry['cmd_joy_lin'] = 0.0
                 self.telemetry['cmd_joy_ang'] = 0.0
+
+            self._update_motors_fallback_or_timeout(now, dt)
 
             t_rel = round(now - self.start_time, 3)
             self.telemetry['server_time_s'] = t_rel
@@ -516,6 +976,24 @@ class DashboardNode(Node):
                 'target_lin_raw': t['target_lin_raw'],
                 'motion_accel': t['motion_accel'],
                 'motion_jerk': t['motion_jerk'],
+                'm_l_target_rpm': t['m_l_target_rpm'],
+                'm_l_actual_rpm': t['m_l_actual_rpm'],
+                'm_l_current_a': t['m_l_current_a'],
+                'm_l_voltage_v': t['m_l_voltage_v'],
+                'm_l_temp_c': t['m_l_temp_c'],
+                'm_l_duty_pct': t['m_l_duty_pct'],
+                'm_l_power_w': t['m_l_power_w'],
+                'm_l_torque_nm': t['m_l_torque_nm'],
+                'm_l_iaccum': t['m_l_iaccum'],
+                'm_r_target_rpm': t['m_r_target_rpm'],
+                'm_r_actual_rpm': t['m_r_actual_rpm'],
+                'm_r_current_a': t['m_r_current_a'],
+                'm_r_voltage_v': t['m_r_voltage_v'],
+                'm_r_temp_c': t['m_r_temp_c'],
+                'm_r_duty_pct': t['m_r_duty_pct'],
+                'm_r_power_w': t['m_r_power_w'],
+                'm_r_torque_nm': t['m_r_torque_nm'],
+                'm_r_iaccum': t['m_r_iaccum'],
             })
 
     def get_history_snapshot(self, limit: int = 0) -> Dict[str, Any]:
@@ -584,6 +1062,7 @@ class DashboardNode(Node):
         now = time.monotonic()
         with self._lock:
             snap = dict(self.telemetry)
+            snap['motors'] = copy.deepcopy(self.motors_state)
             snap['server_time_s'] = round(now - self.start_time, 3)
             snap['uptime_s'] = round(now - self.start_time, 1)
             snap['robot_hostname'] = self.robot_hostname
@@ -596,10 +1075,22 @@ class DashboardNode(Node):
                 (now - self.last_us_left_time) < 2.5
                 or (now - self.last_us_right_time) < 2.5
             )
+            snap['joy_override_active'] = (
+                (now - self.last_cmd_joy_time) < 0.6
+                or (now - self.last_web_teleop_time) < 0.6
+            )
+            motors_live = (
+                (now - self.last_motors_time) < 2.5
+                or (
+                    self.motors_state.get('driver_mode') == 'gazebo_sim_emulated'
+                    and bool(self.motors_state.get('both_connected'))
+                )
+            )
             snap['nodes_active'] = {
                 'line_detector': (now - self.last_line_time) < 2.5,
                 'line_follower': (now - self.last_cmd_line_time) < 2.5 or (now - self.last_state_time) < 2.5,
                 'twist_mux': (now - self.last_cmd_mux_time) < 2.5,
+                'sparkmax_driver': motors_live,
                 'odom': (now - self.last_odom_time) < 2.5,
                 'joint_states': (now - self.last_joint_time) < 2.5,
                 'serial_bridge': bool(self.telemetry['serial_connected']) or (now - self.last_hw_time) < 2.5,
@@ -654,11 +1145,41 @@ class DashboardNode(Node):
         elif action == 'teleop':
             v = float(params.get('linear', 0.0))
             w = float(params.get('angular', 0.0))
-            t = Twist()
-            t.linear.x = v
-            t.angular.z = w
-            self.pub_teleop.publish(t)
-            return {'status': 'ok', 'message': 'Comando teleop publicado'}
+            force_zero = bool(params.get('force_zero', False))
+            is_moving = (abs(v) > 1e-4) or (abs(w) > 1e-4)
+
+            if is_moving:
+                t = Twist()
+                t.linear.x = v
+                t.angular.z = w
+                self.pub_teleop.publish(t)
+                with self._lock:
+                    self._teleop_was_active = True
+                    self.last_web_teleop_time = time.monotonic()
+                return {'status': 'ok', 'active': True, 'message': 'Comando teleop publicado'}
+
+            # Analógico/botão solto (v == 0 e w == 0):
+            # Nunca publicar zero continuamente em /cmd_vel_joy, para não manter
+            # a prioridade 100 travada no twist_mux bloqueando o autônomo (prio 30).
+            with self._lock:
+                was_active = self._teleop_was_active
+                self._teleop_was_active = False
+                is_auto_running = (self.telemetry.get('state') == 'EM_MOVIMENTO')
+
+            if force_zero or (was_active and not is_auto_running):
+                t = Twist()
+                self.pub_teleop.publish(t)
+                return {
+                    'status': 'ok',
+                    'active': False,
+                    'message': 'Parada única publicada; canal /cmd_vel_joy liberado',
+                }
+
+            return {
+                'status': 'ok',
+                'active': False,
+                'message': 'Joystick em neutro; modo autônomo livre no twist_mux',
+            }
 
         elif action == 'relay':
             target = str(params.get('target', '')).lower()
@@ -765,6 +1286,45 @@ class DashboardNode(Node):
             cmd_msg.data = json.dumps(payload)
             self.pub_motion_profile.publish(cmd_msg)
             return {'status': 'ok', **snap_profile, 'message': f"Perfil {snap_profile['motion_profile']} aplicado"}
+
+        elif action == 'clear_motor_faults':
+            with self._lock:
+                for side_key in ('left', 'right'):
+                    self.motors_state[side_key]['sticky_faults_mask'] = 0
+                    self.motors_state[side_key]['sticky_faults'] = []
+            if self.cli_clear_motor_faults.wait_for_service(timeout_sec=0.4):
+                req = Trigger.Request()
+                self.cli_clear_motor_faults.call_async(req)
+                return {
+                    'status': 'ok',
+                    'message': 'Sticky Faults limpos nos 2 SPARK MAX (CAN ID 1 & 2)',
+                }
+            return {
+                'status': 'ok',
+                'simulated': True,
+                'message': 'Sticky Faults limpos (modo simulação / sem driver USB)',
+            }
+
+        elif action == 'identify_motor':
+            side = str(params.get('side', 'left') or 'left').lower()
+            if side not in ('left', 'right'):
+                return {'status': 'error', 'message': f'Lado inválido para identify_motor: {side}'}
+            cli = self.cli_identify_left if side == 'left' else self.cli_identify_right
+            label = 'Esquerdo (CAN ID 1)' if side == 'left' else 'Direito (CAN ID 2)'
+            if cli.wait_for_service(timeout_sec=0.4):
+                req = Trigger.Request()
+                cli.call_async(req)
+                return {
+                    'status': 'ok',
+                    'side': side,
+                    'message': f'Comando Identify LED enviado ao SPARK MAX {label}',
+                }
+            return {
+                'status': 'ok',
+                'side': side,
+                'simulated': True,
+                'message': f'Identify LED {label} acionado (modo simulação)',
+            }
 
         return {'status': 'error', 'message': f'Ação desconhecida: {action}'}
 

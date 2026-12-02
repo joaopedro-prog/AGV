@@ -12,14 +12,25 @@ Responsabilidades:
 6. Publica HUD gráfico em /agv/line_debug_image para monitoramento remoto.
 """
 
+import json
 import time
 import cv2
 import numpy as np
 import rclpy
 from rclpy.node import Node
+from rclpy.parameter import Parameter
 from geometry_msgs.msg import Vector3
 from sensor_msgs.msg import Image
+from std_msgs.msg import String
 from cv_bridge import CvBridge
+
+
+VALID_MODES = ('white_line', 'dark_line', 'hsv')
+MODE_HUD_LABELS = {
+    'white_line': 'BRANCA',
+    'dark_line': 'PRETA',
+    'hsv': 'HSV',
+}
 
 
 class LineDetectorNode(Node):
@@ -29,7 +40,10 @@ class LineDetectorNode(Node):
         # Parâmetros configuráveis
         self.declare_parameter('image_topic', '/camera/image_raw')
         self.declare_parameter('publish_debug_image', True)
-        self.declare_parameter('detection_mode', 'dark_line')
+        self.declare_parameter('detection_mode', 'white_line')
+        self.declare_parameter('white_max_saturation', 75)
+        self.declare_parameter('white_min_value', 135)
+        self.declare_parameter('white_contrast_margin', 35)
         self.declare_parameter('dark_threshold', 95)
         self.declare_parameter('min_contrast', 20.0)
         self.declare_parameter('hsv_lower', [20, 100, 100])
@@ -42,15 +56,23 @@ class LineDetectorNode(Node):
         image_topic = self.get_parameter('image_topic').value
         self.publish_debug = self.get_parameter('publish_debug_image').value
         self.bridge = CvBridge()
+        self._morph_kernel = np.ones((3, 3), np.uint8)
 
-        # Inscrição na câmera
+        # Inscrição na câmera e comando dinâmico de modo
         self.image_sub = self.create_subscription(
             Image, image_topic, self.image_callback, 10
+        )
+        self.mode_cmd_sub = self.create_subscription(
+            String, '/agv/line_mode_command', self.mode_command_callback, 10
         )
 
         # Publicações
         self.error_pub = self.create_publisher(Vector3, '/agv/line_error', 10)
         self.debug_pub = self.create_publisher(Image, '/agv/line_debug_image', 10)
+        self.mode_status_pub = self.create_publisher(String, '/agv/line_mode_status', 10)
+
+        # Timer periódico (1 Hz) para publicar o modo ativo
+        self.mode_status_timer = self.create_timer(1.0, self.publish_mode_status)
 
         # Métricas de benchmark para RPi 3B
         self.frame_count = 0
@@ -60,6 +82,77 @@ class LineDetectorNode(Node):
             f'LineDetectorNode otimizado para RPi 3B | Escutando: {image_topic} | '
             f'Modo: {self.get_parameter("detection_mode").value} | Meta Latência <= 20ms'
         )
+        self.publish_mode_status()
+
+    def publish_mode_status(self):
+        """Publica o modo de detecção ativo em /agv/line_mode_status."""
+        current_mode = str(self.get_parameter('detection_mode').value)
+        status_msg = String()
+        status_msg.data = json.dumps({'mode': current_mode})
+        self.mode_status_pub.publish(status_msg)
+
+    def mode_command_callback(self, msg: String):
+        """Processa troca dinâmica de modo via /agv/line_mode_command (JSON ou string)."""
+        raw = msg.data.strip()
+        if not raw:
+            return
+
+        new_mode = raw
+        if raw.startswith('{'):
+            try:
+                payload = json.loads(raw)
+                new_mode = str(payload.get('mode', '')).strip()
+            except (json.JSONDecodeError, AttributeError) as exc:
+                self.get_logger().warn(f'Comando de modo JSON inválido: {raw} ({exc})')
+                return
+
+        new_mode = new_mode.lower()
+        if new_mode not in VALID_MODES:
+            self.get_logger().warn(
+                f'Modo "{new_mode}" inválido. Modos válidos: {", ".join(VALID_MODES)}'
+            )
+            return
+
+        current_mode = str(self.get_parameter('detection_mode').value)
+        if new_mode != current_mode:
+            self.set_parameters([Parameter('detection_mode', Parameter.Type.STRING, new_mode)])
+            self.get_logger().info(f'Modo de detecção alterado: {current_mode} -> {new_mode}')
+
+        self.publish_mode_status()
+
+    def _segment_white_line(
+        self,
+        blurred: np.ndarray,
+        roi_h: int,
+        roi_w: int,
+        min_contrast: float,
+        white_max_sat: int,
+        white_min_val: int,
+        white_margin: int,
+    ):
+        """Segmenta fita branca em pisos variados combinando filtro HSV neutro e limiar relativo."""
+        gray = cv2.cvtColor(blurred, cv2.COLOR_BGR2GRAY)
+        min_val, max_val, _, _ = cv2.minMaxLoc(gray)
+        if (max_val - min_val) < min_contrast:
+            return np.zeros((roi_h, roi_w), dtype=np.uint8), False
+
+        # Filtro de cor neutra e brilho mínimo no espaço HSV (rejeita marrom/madeira e piso preto)
+        hsv = cv2.cvtColor(blurred, cv2.COLOR_BGR2HSV)
+        hsv_mask = cv2.inRange(
+            hsv,
+            (0, 0, max(0, min(255, white_min_val))),
+            (180, max(0, min(255, white_max_sat)), 255),
+        )
+
+        # Limiar relativo à mediana do piso na ROI (rejeita piso cinza claro/normal)
+        rel_thresh = max(white_min_val, min(235, int(np.median(gray) + white_margin)))
+        _, gray_mask = cv2.threshold(gray, rel_thresh, 255, cv2.THRESH_BINARY)
+
+        # Interseção das máscaras + remoção de reflexos pontuais e fechamento de falhas
+        mask = cv2.bitwise_and(hsv_mask, gray_mask)
+        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, self._morph_kernel)
+        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, self._morph_kernel)
+        return mask, True
 
     def image_callback(self, msg: Image):
         t_start = time.perf_counter()
@@ -72,7 +165,12 @@ class LineDetectorNode(Node):
 
         height, width, _ = frame.shape
 
-        mode = self.get_parameter('detection_mode').value
+        mode = str(self.get_parameter('detection_mode').value)
+        if mode not in VALID_MODES:
+            mode = 'white_line'
+        white_max_sat = int(self.get_parameter('white_max_saturation').value)
+        white_min_val = int(self.get_parameter('white_min_value').value)
+        white_margin = int(self.get_parameter('white_contrast_margin').value)
         dark_thresh = int(self.get_parameter('dark_threshold').value)
         min_contrast = float(self.get_parameter('min_contrast').value)
         hsv_lower = np.array(self.get_parameter('hsv_lower').value, dtype=np.uint8)
@@ -92,10 +190,16 @@ class LineDetectorNode(Node):
         # Filtro rápido 3x3 (mais leve na CPU que 5x5)
         blurred = cv2.GaussianBlur(roi, (3, 3), 0)
 
-        # 2. Segmentação da linha
-        if mode == 'hsv':
+        # 2. Segmentação da linha + operação morfológica 3x3 leve
+        if mode == 'white_line':
+            mask, has_contrast = self._segment_white_line(
+                blurred, roi_h, roi_w, min_contrast,
+                white_max_sat, white_min_val, white_margin,
+            )
+        elif mode == 'hsv':
             hsv = cv2.cvtColor(blurred, cv2.COLOR_BGR2HSV)
             mask = cv2.inRange(hsv, hsv_lower, hsv_upper)
+            mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, self._morph_kernel)
             has_contrast = True
         else:
             gray = cv2.cvtColor(blurred, cv2.COLOR_BGR2GRAY)
@@ -110,12 +214,9 @@ class LineDetectorNode(Node):
                 gray_norm = cv2.normalize(gray, None, 0, 255, cv2.NORM_MINMAX)
                 thresh = dark_thresh if dark_thresh > 0 else 85
                 _, mask = cv2.threshold(gray_norm, thresh, 255, cv2.THRESH_BINARY_INV)
+                mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, self._morph_kernel)
 
-        # 3. Operação morfológica 3x3 leve
-        kernel = np.ones((3, 3), np.uint8)
-        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
-
-        # 4. Detecção de contornos
+        # 3. Detecção de contornos
         contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
 
         line_found = False
@@ -174,16 +275,20 @@ class LineDetectorNode(Node):
             cv2.rectangle(debug_frame, (0, y_start), (width - 1, y_end - 1), box_color, 2)
             cv2.line(debug_frame, (width // 2, y_start), (width // 2, y_end), (255, 200, 0), 2)
 
+            mode_label = MODE_HUD_LABELS.get(mode, mode.upper())
             if line_found and best_contour is not None:
                 shifted_contour = best_contour + np.array([[[0, y_start]]])
                 cv2.drawContours(debug_frame, [shifted_contour], -1, (0, 255, 0), 2)
                 cv2.circle(debug_frame, (cx_global, cy_global), 6, (0, 0, 255), -1)
                 cv2.line(debug_frame, (width // 2, cy_global), (cx_global, cy_global), (0, 255, 255), 2)
                 direction_str = "DIR" if error_norm > 0.05 else ("ESQ" if error_norm < -0.05 else "CENTRO")
-                status_text = f"LINHA OK | Erro: {error_norm:+.2f} ({direction_str}) | Lat: {proc_time_ms:.1f}ms"
+                status_text = (
+                    f"[{mode_label}] LINHA OK | Erro: {error_norm:+.2f} ({direction_str}) "
+                    f"| Lat: {proc_time_ms:.1f}ms"
+                )
                 text_color = (0, 255, 0)
             else:
-                status_text = f"BUSCANDO LINHA... | Lat: {proc_time_ms:.1f}ms"
+                status_text = f"[{mode_label}] BUSCANDO LINHA... | Lat: {proc_time_ms:.1f}ms"
                 text_color = (0, 0, 255)
 
             cv2.rectangle(debug_frame, (0, 0), (width, 36), (0, 0, 0), -1)

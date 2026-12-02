@@ -145,6 +145,7 @@ class DashboardNode(Node):
             'line_error': 0.0,
             'line_cy': 0.0,
             'line_visible': False,
+            'line_mode': 'white_line',
             'odom_x': 0.0,
             'odom_y': 0.0,
             'odom_yaw_deg': 0.0,
@@ -237,6 +238,9 @@ class DashboardNode(Node):
         self.sub_motion_profile = self.create_subscription(
             String, '/agv/motion_profile_status', self._motion_profile_cb, 10
         )
+        self.sub_line_mode_status = self.create_subscription(
+            String, '/agv/line_mode_status', self._line_mode_status_cb, 10
+        )
 
         # Subscribers de Comando / Cinemática / Juntas (para Osciloscópio por Node)
         self.sub_cmd_line = self.create_subscription(Twist, '/cmd_vel_line', self._cmd_line_cb, 10)
@@ -266,6 +270,7 @@ class DashboardNode(Node):
         self.pub_teleop = self.create_publisher(Twist, '/cmd_vel_joy', 10)
         self.pub_relay_cmd = self.create_publisher(String, '/agv/relay_command', 10)
         self.pub_motion_profile = self.create_publisher(String, '/agv/motion_profile_command', 10)
+        self.pub_line_mode = self.create_publisher(String, '/agv/line_mode_command', 10)
 
         # Service Clients de Rearme e Diagnóstico SPARK MAX
         self.cli_reset = self.create_client(Trigger, '/agv/reset_emergency')
@@ -823,6 +828,23 @@ class DashboardNode(Node):
         except Exception:
             pass
 
+    def _line_mode_status_cb(self, msg: String):
+        try:
+            raw = str(msg.data or '').strip()
+            if not raw:
+                return
+            mode = raw
+            if raw.startswith('{'):
+                data = json.loads(raw)
+                if isinstance(data, dict):
+                    mode = data.get('mode', '')
+            mode = str(mode).strip().lower()
+            if mode in ('white_line', 'dark_line', 'hsv'):
+                with self._lock:
+                    self.telemetry['line_mode'] = mode
+        except Exception:
+            pass
+
     def _encode_image_to_jpeg(self, msg: Image) -> Optional[bytes]:
         if not HAS_CV2 or msg.height == 0 or msg.width == 0:
             return None
@@ -1286,6 +1308,26 @@ class DashboardNode(Node):
             cmd_msg.data = json.dumps(payload)
             self.pub_motion_profile.publish(cmd_msg)
             return {'status': 'ok', **snap_profile, 'message': f"Perfil {snap_profile['motion_profile']} aplicado"}
+
+        elif action == 'line_mode':
+            mode = str(params.get('mode', '')).strip().lower()
+            if mode not in ('white_line', 'dark_line', 'hsv'):
+                return {'status': 'error', 'message': f'Modo de linha inválido: {mode}'}
+            with self._lock:
+                self.telemetry['line_mode'] = mode
+            cmd_msg = String()
+            cmd_msg.data = json.dumps({'mode': mode})
+            self.pub_line_mode.publish(cmd_msg)
+            labels = {
+                'white_line': 'Linha Branca (Padrão)',
+                'dark_line': 'Linha Preta',
+                'hsv': 'HSV',
+            }
+            return {
+                'status': 'ok',
+                'line_mode': mode,
+                'message': f'Modo de linha alterado para {labels[mode]}',
+            }
 
         elif action == 'clear_motor_faults':
             with self._lock:

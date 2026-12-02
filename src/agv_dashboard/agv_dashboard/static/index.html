@@ -3,1834 +3,588 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>ELETRON AGV Cockpit — Telemetria, Sensores &amp; Controle Wi-Fi</title>
+  <title>Eletron AGV — Console de operação</title>
   <style>
+    /* ELETRON AGV — Console de operação v3 (reescrito do zero) */
     :root {
-      --bg-color: #0b1018;
-      --card-bg: #151d2b;
-      --border-color: #273549;
-      --text-main: #f1f5f9;
-      --text-muted: #94a3b8;
-      --color-idle: #3b82f6;
-      --color-run: #10b981;
-      --color-warn: #f59e0b;
-      --color-danger: #ef4444;
-      --color-orange: #f97316;
-      --color-cyan: #06b6d4;
+      --bg: #0b0f14; --panel: #131921; --panel-2: #19212b; --line: #232d3a; --line-2: #2f3b4b;
+      --text: #e9edf2; --muted: #8995a6; --accent: #4aa3ff; --accent-bg: rgba(74,163,255,.14);
+      --ok: #2fbf88; --warn: #f2a93b; --danger: #ef5350;
+      --bg-color: var(--bg); --card-bg: var(--panel); --border-color: var(--line); --text-main: var(--text); --text-muted: var(--muted);
+      --color-idle: var(--accent); --color-run: var(--ok); --color-warn: var(--warn); --color-danger: var(--danger);
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     }
-    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; }
-    body { background-color: var(--bg-color); color: var(--text-main); min-height: 100vh; padding: 12px 16px; }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+    body { background: var(--bg); color: var(--text); font-size: 15px; line-height: 1.4; min-height: 100vh; }
+    button, select, input { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .num, .metric-value, strong, canvas + * { font-variant-numeric: tabular-nums; }
 
-    /* Topo compacto: Marca + Driver Station LEDs + Abas */
-    .topbar {
-      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;
-      background: #101723; border: 1px solid var(--border-color); border-radius: 10px;
-      padding: 8px 14px; margin-bottom: 10px;
-    }
-    .brand { display: flex; align-items: center; gap: 10px; }
-    .brand h1 { font-size: 1.08rem; color: #fff; display: flex; align-items: center; gap: 8px; letter-spacing: 0.3px; }
-    .brand span { font-size: 0.68rem; color: #38bdf8; background: #0c192c; border: 1px solid #1e3a5f; padding: 2px 8px; border-radius: 999px; font-weight: 700; }
-    .header-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 0.80rem; font-weight: 700; }
+    /* Estrutura: trilho lateral + área principal */
+    .app { display: grid; grid-template-columns: 216px minmax(0, 1fr); min-height: 100vh; }
+    .rail { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; gap: 6px; padding: 20px 14px; background: var(--panel); border-right: 1px solid var(--line); }
+    .brand { padding: 0 8px 18px; } .brand h1 { font-size: 1.1rem; font-weight: 700; } .brand small { color: var(--muted); font-size: .78rem; }
+    .nav-tabs { display: flex; flex-direction: column; gap: 4px; }
+    .tab-btn { display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%; padding: 11px 12px; border: 0; border-radius: 8px; background: none; color: var(--muted); font-size: .95rem; font-weight: 600; text-align: left; }
+    .tab-btn:hover { background: var(--panel-2); color: var(--text); }
+    .tab-btn.active { background: var(--accent-bg); color: #9ccbff; }
+    .rail-foot { margin-top: auto; display: flex; flex-direction: column; gap: 9px; padding: 14px 8px 0; border-top: 1px solid var(--line); font-size: .82rem; color: var(--muted); }
+    .ds-led-item { display: flex; align-items: center; gap: 9px; }
+    .ds-dot { width: 9px; height: 9px; border-radius: 50%; background: #475262; flex-shrink: 0; }
+    .ds-dot.ok { background: var(--ok); } .ds-dot.warn { background: var(--warn); } .ds-dot.err { background: var(--danger); } .ds-dot.info { background: var(--accent); }
+    .rail-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    #conn-badge { font-weight: 600; }
+    .main { padding: 0 28px 32px; min-width: 0; }
 
-    /* Sub-barra de Navegação + Metadados Driver Station */
-    .subbar {
-      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;
-      margin-bottom: 10px;
-    }
+    /* Faixa de comando fixa */
+    .command-bar { position: sticky; top: 0; z-index: 40; display: flex; align-items: center; gap: 14px; padding: 14px 0; background: var(--bg); }
+    #status-banner { flex: 1; min-width: 0; padding: 12px 16px; border-radius: 10px; background: var(--panel); border-left: 4px solid var(--accent); font-size: 1rem; font-weight: 700; }
+    .state-run { border-left-color: var(--ok) !important; background: rgba(47,191,136,.12) !important; }
+    .state-req-stop { border-left-color: var(--warn) !important; background: rgba(242,169,59,.12) !important; }
+    .state-conf-stop { border-left-color: var(--muted) !important; }
+    .state-recovery { border-left-color: #ff8a3d !important; background: rgba(255,138,61,.13) !important; }
+    .state-estop { border-left-color: var(--danger) !important; background: rgba(239,83,80,.2) !important; }
+    .command-actions { display: flex; gap: 8px; }
+    .btn { min-height: 44px; padding: 0 20px; border: 0; border-radius: 10px; font-weight: 700; font-size: .95rem; color: #fff; }
+    .btn-start { background: #1e8f65; } .btn-start:hover { background: #26a575; }
+    .btn-stop { background: #a8731c; } .btn-stop:hover { background: #c28522; }
+    .btn-reset { background: #364252; } .btn-reset:hover { background: #46546a; }
+    .btn-estop { background: #c62828; font-weight: 800; padding: 0 22px; display: inline-flex; align-items: center; gap: 10px; margin-left: 10px; }
+    .btn-estop:hover { background: #e53935; } .btn-estop kbd { font: 600 .7rem var(--mono); background: rgba(0,0,0,.3); padding: 2px 6px; border-radius: 4px; }
+    .btn-attention { background: #d9651e !important; animation: pulse 1.3s infinite; }
+    .btn-running-active { outline: 2px solid #7ee7bd; outline-offset: -3px; }
+    @keyframes pulse { 50% { opacity: .65; } }
 
-    /* Faixa de Comando & Estado do Cockpit (Lei de Fitts + Contextual Affordance) */
-    .cockpit-command-bar {
-      display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: stretch;
-      margin-bottom: 8px;
+    /* Pílulas e botões secundários */
+    .pill { display: inline-flex; align-items: center; font-size: .76rem; font-weight: 600; padding: 3px 9px; border-radius: 6px; white-space: nowrap; }
+    .pill-on { background: rgba(47,191,136,.15); color: #62d9a9; } .pill-off { background: rgba(239,83,80,.15); color: #ff8b87; }
+    .pill-neutral { background: rgba(137,149,166,.15); color: #b5bfcc; } .pill-warn { background: rgba(242,169,59,.16); color: #f6c46f; } .pill-sim { background: var(--accent-bg); color: #8fc6ff; }
+    .btn-mini, .btn-preset, .btn-mtr-action, .btn-mtr-mode, .curve-btn, .profile-btn, .seg-btn, .ux-ws-btn, .assign-btn {
+      min-height: 36px; padding: 6px 13px; border: 1px solid transparent; border-radius: 8px; background: var(--panel-2); color: var(--text); font-size: .85rem; font-weight: 600; transition: background .12s, border-color .12s;
     }
-    #status-banner {
-      padding: 8px 14px; border-radius: 9px; font-weight: 800; font-size: 0.88rem;
-      text-align: left; transition: all 0.2s ease; text-transform: uppercase;
-      letter-spacing: 0.5px; display: flex; justify-content: flex-start; align-items: center; gap: 10px;
-    }
-    .command-bar-actions {
-      display: flex; flex-wrap: wrap; align-items: stretch; gap: 7px;
-    }
-    .command-bar-actions .btn {
-      padding: 8px 14px; font-size: 0.81rem; border-radius: 8px; white-space: nowrap;
-      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-      border: 1px solid rgba(255, 255, 255, 0.08);
-    }
-    .command-bar-actions .btn:focus-visible, .btn-mini:focus-visible, .ux-icon-btn:focus-visible {
-      outline: 2px solid #38bdf8; outline-offset: 2px;
-    }
-    .safety-divider {
-      width: 1px; background: #334155; margin: 3px 4px; align-self: stretch;
-    }
-    .command-bar-actions .btn-estop {
-      padding: 8px 20px; font-size: 0.86rem; letter-spacing: 0.5px;
-      border: 1.5px solid #f87171;
-      box-shadow: 0 0 16px rgba(220, 38, 38, 0.45);
-    }
-    .btn-attention {
-      animation: pulse-attention 1.1s infinite !important;
-      box-shadow: 0 0 14px rgba(249, 115, 22, 0.75) !important;
-    }
-    .btn-running-active {
-      box-shadow: inset 0 0 0 2px #6ee7b7, 0 0 12px rgba(16, 185, 129, 0.4);
-    }
-    @keyframes pulse-attention {
-      0%, 100% { transform: scale(1); filter: brightness(1); }
-      50% { transform: scale(1.03); filter: brightness(1.2); }
-    }
+    .btn-mini:hover, .btn-preset:hover, .btn-mtr-action:hover, .btn-mtr-mode:hover, .curve-btn:hover, .profile-btn:hover, .seg-btn:hover, .ux-ws-btn:hover { border-color: var(--line-2); }
+    .active.btn-mini, .active.btn-preset, .active.btn-mtr-mode, .active.curve-btn, .active.profile-btn, .active.seg-btn, .active.ux-ws-btn { background: var(--accent-bg); border-color: rgba(74,163,255,.55); color: #9ccbff; }
+    .btn-mtr-action.has-sticky { background: rgba(242,169,59,.16); border-color: var(--warn); color: #f6c46f; }
+    .assign-btn { min-height: 28px; padding: 2px 9px; font-size: .75rem; } .assign-btn.active { color: #06121e; border-color: transparent; }
 
-    /* Barra de Workspace UX (Presets de Visão, Expandir/Recolher Todos, Teclado WASD, Reset) */
-    .ux-workspace-bar {
-      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;
-      background: rgba(16, 23, 35, 0.85); border: 1px solid #1e293b; border-radius: 9px;
-      padding: 6px 10px; margin-bottom: 10px;
-    }
-    .ux-ws-group { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
-    .ux-ws-label {
-      font-size: 0.68rem; font-weight: 800; color: #64748b; text-transform: uppercase;
-      letter-spacing: 0.5px; margin-right: 3px;
-    }
-    .ux-ws-btn {
-      padding: 4px 9px; font-size: 0.72rem; font-weight: 700; border-radius: 6px;
-      border: 1px solid #263449; background: #0d1420; color: #94a3b8; cursor: pointer;
-      transition: 0.14s; display: inline-flex; align-items: center; gap: 5px;
-    }
-    .ux-ws-btn:hover { color: #f1f5f9; border-color: #38bdf8; }
-    .ux-ws-btn.active {
-      background: rgba(14, 165, 233, 0.18); color: #38bdf8; border-color: #38bdf8;
-    }
-    .ux-hint { font-size: 0.69rem; color: #64748b; display: inline-flex; align-items: center; gap: 6px; }
+    /* Cockpit */
+    .viewbar { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; margin-bottom: 16px; }
+    .seg { display: inline-flex; gap: 4px; padding: 4px; background: var(--panel); border-radius: 10px; }
+    .seg .ux-ws-btn { background: none; } .seg .ux-ws-btn.active { background: var(--accent-bg); }
+    .viewbar-right { display: flex; gap: 8px; align-items: center; }
+    .ux-menu { position: relative; } .ux-menu summary { list-style: none; display: inline-flex; align-items: center; min-height: 36px; padding: 6px 13px; border-radius: 8px; background: var(--panel); color: var(--muted); font-weight: 600; font-size: .85rem; cursor: pointer; }
+    .ux-menu summary::-webkit-details-marker { display: none; }
+    .ux-menu-pop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 60; display: flex; flex-direction: column; min-width: 220px; padding: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 14px 34px rgba(0,0,0,.55); }
+    .ux-menu-pop .ux-ws-btn { background: none; text-align: left; }
+    .cockpit-grid { display: grid; grid-template-columns: minmax(280px, 320px) minmax(0, 1fr) minmax(280px, 340px); gap: 18px; align-items: start; }
+    .cockpit-col { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+    .card, .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
+    .card.ux-alert-border { border-color: var(--danger); }
+    .card-header { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 14px; }
+    .card.is-collapsed .card-header { margin-bottom: 0; }
+    .ux-header-left { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; cursor: pointer; user-select: none; }
+    .card-header h2, .panel h2 { font-size: 1rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .ux-chevron { color: var(--muted); font-size: .8rem; width: 14px; transition: transform .15s; }
+    .card.is-collapsed .ux-chevron { transform: rotate(-90deg); }
+    .ux-collapsed-summary { display: none; font: .8rem var(--mono); color: var(--muted); }
+    .card.is-collapsed .ux-collapsed-summary { display: inline; }
+    .ux-header-right { display: flex; align-items: center; gap: 6px; }
+    .ux-icon-btn { width: 30px; height: 30px; border: 0; border-radius: 8px; background: none; color: var(--muted); font-size: 1rem; }
+    .ux-icon-btn:hover { background: var(--panel-2); color: var(--text); }
+    .ux-drag-handle, .ux-resize-y, [id^="size-btn"], .col-splitter { display: none !important; }
+    .card.is-collapsed .ux-module-body { display: none; }
+    .card.is-spotlight { position: fixed !important; inset: 28px 4vw !important; z-index: 950; max-width: 1180px; margin: 0 auto; overflow: auto; box-shadow: 0 24px 70px rgba(0,0,0,.8); }
+    .card.is-spotlight .camera-feed { max-height: calc(100vh - 220px); }
+    #ux-spotlight-backdrop { display: none; position: fixed; inset: 0; z-index: 900; background: rgba(4,7,11,.8); backdrop-filter: blur(4px); } #ux-spotlight-backdrop.active { display: block; }
+    #ux-toast-stack { position: fixed; right: 18px; bottom: 18px; z-index: 1000; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+    .ux-toast { padding: 10px 14px; background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 10px; font-size: .85rem; font-weight: 600; box-shadow: 0 12px 30px rgba(0,0,0,.5); }
+    .ux-toast.ok { border-left-color: var(--ok); } .ux-toast.warn { border-left-color: var(--warn); } .ux-toast.danger { border-left-color: var(--danger); }
 
-    .state-idle { background: #172e6e; color: #bfdbfe; border: 1.5px solid #3b82f6; }
-    .state-run { background: #064e3b; color: #6ee7b7; border: 1.5px solid #10b981; }
-    .state-req-stop { background: #78350f; color: #fde68a; border: 1.5px solid #f59e0b; animation: pulse-yellow 1.5s infinite; }
-    .state-conf-stop { background: #1e293b; color: #cbd5e1; border: 1.5px solid #64748b; }
-    .state-estop { background: #7f1d1d; color: #fecaca; border: 1.5px solid #ef4444; animation: blink-red 0.8s infinite; }
-    .state-recovery { background: #7c2d12; color: #ffedd5; border: 1.5px solid #f97316; }
+    /* Valores */
+    .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .kpi-tile, .imu-cell, .sonar-stat, .mtr-cell, .mtr-kpi-box, .line-gauge-container { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 11px 13px; background: var(--panel-2); border-radius: 10px; }
+    .kpi-tile.wide { grid-column: span 2; }
+    .kpi-lbl, .imu-cell span, .sonar-stat span, .mtr-cell span, .mtr-kpi-lbl { font-size: .78rem; color: var(--muted); }
+    .metric-value, .imu-cell strong, .sonar-stat strong, .mtr-cell strong { font: 600 1.02rem var(--mono); color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .imu-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .stack { display: flex; flex-direction: column; gap: 10px; }
 
-    @keyframes pulse-yellow { 0%, 100% { opacity: 1; } 50% { opacity: 0.6; } }
-    @keyframes blink-red { 0%, 100% { background: #7f1d1d; } 50% { background: #dc2626; } }
+    /* Teleoperação */
+    .seg-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; margin-bottom: 14px; background: var(--panel-2); border-radius: 10px; }
+    .seg-btn { background: none; } .subpane { display: none; } .subpane.active { display: block; }
+    .joy-top, .joy-select-row, .joy-body { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+    .joy-top { justify-content: space-between; } .joy-select { flex: 1; min-width: 0; height: 36px; padding: 0 10px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; }
+    .joy-select-row label { font-size: .8rem; color: var(--muted); white-space: nowrap; display: inline-flex; gap: 6px; align-items: center; }
+    .joy-pad-canvas { width: 96px; height: 96px; flex-shrink: 0; background: var(--panel-2); border-radius: 50%; }
+    .joy-readout { flex: 1; display: flex; flex-direction: column; gap: 4px; font-size: .85rem; }
+    .joy-kv { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); } .joy-kv strong { font: 600 .88rem var(--mono); color: var(--text); }
+    .joy-sliders, .slider-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; margin: 14px 0; }
+    .joy-sliders label, .slider-item label { display: flex; justify-content: space-between; font-size: .8rem; color: var(--muted); margin-bottom: 4px; } .joy-sliders strong, .slider-item strong { font-family: var(--mono); color: var(--text); }
+    input[type=range] { width: 100%; accent-color: var(--accent); height: 22px; }
+    .joy-legend, .hint { font-size: .8rem; color: var(--muted); line-height: 1.5; }
+    .joy-warn-box { display: none; margin-top: 12px; padding: 10px 12px; border-radius: 8px; background: rgba(242,169,59,.12); color: #f6c46f; font-size: .8rem; } .joy-warn-box.show, .joy-warn-box.active { display: block; }
+    .joy-warn-box code { font-family: var(--mono); }
+    .dpad-container { display: grid; grid-template-columns: repeat(3, 68px); grid-template-rows: repeat(3, 60px); gap: 8px; justify-content: center; margin: 6px 0 14px; }
+    .dpad-btn { border: 0; border-radius: 12px; background: var(--panel-2); font-size: 1.25rem; user-select: none; touch-action: manipulation; } .dpad-btn:active { background: var(--accent); }
+    .relay-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .relay-btn { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 12px; border: 1px solid transparent; border-radius: 10px; background: var(--panel-2); text-align: left; }
+    .relay-title { font-weight: 600; font-size: .9rem; display: flex; flex-direction: column; } .relay-title small { color: var(--muted); font-weight: 500; font-size: .76rem; }
+    .relay-badge { font-size: .74rem; font-weight: 700; padding: 2px 8px; border-radius: 6px; background: rgba(137,149,166,.18); color: #b5bfcc; }
+    .relay-on-fan, .relay-on-led { background: rgba(47,191,136,.12); border-color: rgba(47,191,136,.45); } .relay-on-fan .relay-badge, .relay-on-led .relay-badge { background: rgba(47,191,136,.22); color: #62d9a9; }
 
-    /* Layout do Cockpit — 3 Colunas Ajustáveis com Splitters Arrastáveis */
-    .cockpit-grid {
-      --col-left-w: 335px;
-      --col-right-w: 355px;
-      display: grid;
-      grid-template-columns: var(--col-left-w) 10px minmax(340px, 1fr) 10px var(--col-right-w);
-      gap: 0;
-      align-items: start;
-    }
-    .cockpit-col {
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-      min-width: 0;
-      min-height: 80px;
-      border-radius: 10px;
-      transition: background-color 0.15s, box-shadow 0.15s;
-    }
-    .cockpit-col.ux-drop-zone {
-      background: rgba(56, 189, 248, 0.05);
-      box-shadow: inset 0 0 0 1.5px rgba(56, 189, 248, 0.45);
-    }
-    .col-splitter {
-      align-self: stretch; cursor: col-resize; display: flex; align-items: center;
-      justify-content: center; user-select: none; position: relative; min-height: 220px;
-    }
-    .col-splitter::before {
-      content: ''; width: 2px; height: 100%; max-height: 96%;
-      background: rgba(51, 65, 85, 0.45); border-radius: 2px; transition: 0.15s;
-    }
-    .col-splitter::after {
-      content: '⋮'; position: absolute; top: 50%; transform: translateY(-50%);
-      font-size: 0.75rem; color: #64748b; background: #0b1018; padding: 4px 1px;
-      border-radius: 4px; pointer-events: none;
-    }
-    .col-splitter:hover::before, .col-splitter.dragging::before {
-      width: 3px; background: #38bdf8; box-shadow: 0 0 10px rgba(56, 189, 248, 0.65);
-    }
-    .col-splitter:hover::after, .col-splitter.dragging::after { color: #38bdf8; }
-
-    @media (max-width: 1180px) {
-      .cockpit-grid { grid-template-columns: 1fr 1fr; gap: 10px; }
-      .col-splitter { display: none; }
-      .cockpit-col-right { grid-column: span 2; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-    }
-    @media (max-width: 820px) {
-      .cockpit-command-bar { grid-template-columns: 1fr; }
-      .cockpit-grid { grid-template-columns: 1fr; gap: 10px; }
-      .cockpit-col-right { grid-column: auto; display: flex; }
-    }
-
-    /* Módulos UX Expansíveis, Retráteis, Ajustáveis e Reordenáveis */
-    .card {
-      background: var(--card-bg); border: 1px solid var(--border-color);
-      border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column;
-      position: relative; transition: border-color 0.18s, box-shadow 0.18s, opacity 0.15s;
-    }
-    .card:hover { border-color: #334660; }
-    .card.ux-alert-border {
-      border-color: #ef4444 !important;
-      box-shadow: 0 0 14px rgba(239, 68, 68, 0.28);
-    }
-    .card.is-dragging { opacity: 0.42; border-style: dashed; border-color: #38bdf8; }
-    .card.drop-before { box-shadow: 0 -3px 0 0 #38bdf8; }
-    .card.drop-after { box-shadow: 0 3px 0 0 #38bdf8; }
-
-    .card-header {
-      display: flex; justify-content: space-between; align-items: center; gap: 6px;
-      border-bottom: 1px solid var(--border-color); padding-bottom: 7px; margin-bottom: 9px;
-      user-select: none;
-    }
-    .card.is-collapsed .card-header {
-      border-bottom-color: transparent; padding-bottom: 0; margin-bottom: 0;
-    }
-    .ux-header-left {
-      display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; cursor: pointer;
-    }
-    .ux-drag-handle {
-      cursor: grab; color: #64748b; font-size: 0.90rem; line-height: 1;
-      padding: 2px 3px; border-radius: 4px; flex-shrink: 0;
-    }
-    .ux-drag-handle:hover { color: #38bdf8; background: rgba(56, 189, 248, 0.1); }
-    .ux-drag-handle:active { cursor: grabbing; }
-    .ux-chevron {
-      font-size: 0.72rem; color: #38bdf8; width: 14px; text-align: center;
-      transition: transform 0.18s ease; flex-shrink: 0;
-    }
-    .card.is-collapsed .ux-chevron { transform: rotate(-90deg); color: #94a3b8; }
-    .card-header h2 {
-      font-size: 0.79rem; color: #e2e8f0; text-transform: uppercase;
-      letter-spacing: 0.5px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-    }
-    .ux-collapsed-summary {
-      display: none; font-size: 0.71rem; font-family: ui-monospace, monospace;
-      color: #38bdf8; background: #0b1018; border: 1px solid #1e293b;
-      padding: 1px 7px; border-radius: 999px; white-space: nowrap; flex-shrink: 0;
-      font-variant-numeric: tabular-nums;
-    }
-    .card.is-collapsed .ux-collapsed-summary { display: inline-flex; align-items: center; gap: 4px; }
-
-    .ux-header-right {
-      display: flex; align-items: center; gap: 4px; flex-shrink: 0;
-    }
-    .ux-icon-btn {
-      width: 22px; height: 22px; border-radius: 5px; border: 1px solid #29384e;
-      background: #0f172a; color: #94a3b8; font-size: 0.72rem; font-weight: 700;
-      cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
-      transition: 0.14s; padding: 0;
-    }
-    .ux-icon-btn:hover { color: #fff; border-color: #38bdf8; background: #16243a; }
-    .ux-icon-btn.active { color: #38bdf8; border-color: #38bdf8; background: rgba(14, 165, 233, 0.18); }
-
-    /* Corpo Retrátil + Tamanhos S / M / L + Alça de Redimensionamento Vertical */
-    .ux-module-body {
-      display: flex; flex-direction: column; min-height: 0;
-      transition: opacity 0.16s ease;
-    }
-    .card.is-collapsed .ux-module-body,
-    .card.is-collapsed .ux-resize-y {
-      display: none !important;
-    }
-
-    /* Escalas de Tamanho por Módulo (S = Compacto, M = Padrão, L = Expandido) */
-    .card[data-size="sm"] .camera-feed { max-height: 210px; }
-    .card[data-size="md"] .camera-feed { max-height: 315px; }
-    .card[data-size="lg"] .camera-feed { max-height: 470px; }
-    .card[data-size="sm"] #profile-curve-preview { height: 56px; }
-    .card[data-size="lg"] #profile-curve-preview { height: 125px; }
-    .card[data-size="sm"] .kpi-tile { padding: 5px 8px; }
-    .card[data-size="lg"] .kpi-tile .metric-value { font-size: 1.02rem; }
-    .card[data-size="sm"] #ultrasonic-canvas { max-width: 175px; }
-    .card[data-size="lg"] #ultrasonic-canvas { max-width: 280px; }
-
-    /* Alça inferior para ajuste livre de altura (drag vertical) */
-    .ux-resize-y {
-      height: 7px; margin: 4px -6px -7px -6px; cursor: ns-resize;
-      display: flex; align-items: center; justify-content: center; opacity: 0.45;
-      transition: opacity 0.15s; user-select: none;
-    }
-    .ux-resize-y::before {
-      content: ''; width: 34px; height: 3px; border-radius: 99px; background: #334155;
-    }
-    .card:hover .ux-resize-y { opacity: 0.9; }
-    .ux-resize-y:hover::before, .ux-resize-y.resizing::before { background: #38bdf8; width: 48px; }
-
-    /* Modo Spotlight (Maximizar qualquer categoria no centro da tela) */
-    #ux-spotlight-backdrop {
-      display: none; position: fixed; inset: 0; background: rgba(5, 8, 15, 0.82);
-      backdrop-filter: blur(4px); z-index: 900;
-    }
-    #ux-spotlight-backdrop.active { display: block; }
-    .card.is-spotlight {
-      position: fixed !important; inset: 28px 4vw !important; z-index: 950 !important;
-      max-width: 1180px; margin: 0 auto; overflow-y: auto; padding: 16px 20px;
-      border-color: #38bdf8 !important; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.75);
-    }
-    .card.is-spotlight .camera-feed { max-height: calc(100vh - 210px) !important; aspect-ratio: 16/9; }
-    .card.is-spotlight #profile-curve-preview { height: 180px !important; }
-    .card.is-spotlight #ultrasonic-canvas { max-width: 340px !important; }
-
-    /* Toasts de Feedback Imediato (Heurística #1 de Nielsen) */
-    #ux-toast-stack {
-      position: fixed; right: 16px; bottom: 16px; z-index: 1000;
-      display: flex; flex-direction: column; gap: 7px; pointer-events: none;
-    }
-    .ux-toast {
-      background: #0f172a; border: 1px solid #334155; border-left: 4px solid #38bdf8;
-      color: #f1f5f9; padding: 8px 13px; border-radius: 8px; font-size: 0.78rem; font-weight: 600;
-      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.5); animation: toast-in 0.18s ease;
-    }
-    .ux-toast.ok { border-left-color: #10b981; }
-    .ux-toast.warn { border-left-color: #f59e0b; }
-    .ux-toast.danger { border-left-color: #ef4444; background: #2a0e12; }
-    @keyframes toast-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
-
-    .pill { font-size: 0.67rem; font-weight: 800; padding: 2px 8px; border-radius: 999px; text-transform: uppercase; letter-spacing: 0.3px; font-variant-numeric: tabular-nums; }
-    .pill-on { background: rgba(16, 185, 129, 0.16); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.4); }
-    .pill-off { background: rgba(239, 68, 68, 0.14); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.35); }
-    .pill-neutral { background: rgba(148, 163, 184, 0.12); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.3); }
-
-    /* Telemetria KPI Tiles com números tabulares (zero tremor visual) */
-    .kpi-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-    .kpi-tile {
-      background: #0b1018; border: 1px solid #1e293b; border-radius: 8px;
-      padding: 8px 10px; display: flex; flex-direction: column; gap: 2px; min-width: 0;
-    }
-    .kpi-tile .kpi-lbl { font-size: 0.67rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.4px; }
-    .kpi-tile .metric-value, .metric-value, .joy-kv strong, .imu-cell strong, .sonar-stat strong {
-      font-variant-numeric: tabular-nums;
-    }
-    .kpi-tile .metric-value { font-size: 0.88rem; font-weight: 700; color: #fff; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .metric-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; font-size: 0.80rem; color: var(--text-muted); }
-    .metric-value { font-size: 0.88rem; font-weight: 700; color: #fff; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-
-    /* Indicador Visual de Linha (integrado abaixo da câmera) */
-    .line-gauge-container { margin-top: 8px; background: #0b1018; padding: 8px 10px; border-radius: 7px; border: 1px solid #1e293b; }
-    .line-track { height: 12px; background: #242f40; border-radius: 8px; position: relative; overflow: hidden; }
-    .line-center-mark { position: absolute; left: 50%; top: 0; bottom: 0; width: 2px; background: #facc15; }
-    .line-cursor { position: absolute; top: 1px; width: 10px; height: 10px; border-radius: 50%; background: #10b981; transform: translateX(-50%); transition: left 0.08s linear; }
-
-    /* Mini-abas internas (Joystick USB vs D-Pad Tela) */
-    .seg-tabs {
-      display: grid; grid-template-columns: 1fr 1fr; gap: 5px;
-      background: #0b1018; padding: 3px; border-radius: 8px; border: 1px solid #1e293b;
-      margin-bottom: 9px;
-    }
-    .seg-btn {
-      padding: 5px 8px; border: none; border-radius: 6px; background: transparent;
-      color: var(--text-muted); font-size: 0.75rem; font-weight: 700; cursor: pointer; transition: 0.15s;
-    }
-    .seg-btn.active { background: #0c2444; color: #38bdf8; box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.45); }
-    .subpane { display: none; }
-    .subpane.active { display: block; }
-
-    /* Botões de Ação */
-    .btn { padding: 10px 14px; border: none; border-radius: 6px; font-weight: 800; font-size: 0.85rem; cursor: pointer; transition: 0.15s; text-align: center; }
-    .btn-start { background: #059669; color: #fff; }
-    .btn-start:hover { background: #10b981; }
-    .btn-stop { background: #d97706; color: #fff; }
-    .btn-stop:hover { background: #f59e0b; }
-    .btn-estop { background: #dc2626; color: #fff; text-transform: uppercase; }
-    .btn-estop:hover { background: #ef4444; }
-    .btn-reset { background: #ea580c; color: #fff; }
-    .btn-reset:hover { background: #f97316; }
-    .btn-mini { padding: 4px 9px; font-size: 0.72rem; border-radius: 5px; border: 1px solid #334155; background: #1e293b; color: #e2e8f0; cursor: pointer; font-weight: 600; }
-    .btn-mini.active { background: #0284c7; border-color: #38bdf8; color: #fff; }
-
-    /* Controles de Relés GPIO RPi (K1 Ventoinha / K2 Fita LED 12V) */
-    .relay-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-    .relay-btn {
-      display: flex; flex-direction: column; align-items: flex-start; gap: 5px;
-      padding: 8px 10px; border-radius: 8px; border: 1px solid #334155;
-      background: #111827; color: #e2e8f0; cursor: pointer; transition: 0.15s; text-align: left;
-    }
-    .relay-btn:hover { filter: brightness(1.12); }
-    .relay-btn .relay-title { font-size: 0.80rem; font-weight: 700; display: flex; flex-direction: column; gap: 1px; }
-    .relay-btn .relay-title small { font-size: 0.66rem; font-weight: 500; color: var(--text-muted); }
-    .relay-btn .relay-badge { font-size: 0.66rem; font-weight: 800; padding: 2px 7px; border-radius: 999px; letter-spacing: 0.4px; }
-    .relay-btn.relay-on-fan { border-color: rgba(6, 182, 212, 0.65); background: rgba(6, 182, 212, 0.14); }
-    .relay-btn.relay-on-fan .relay-badge { background: rgba(16, 185, 129, 0.22); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.5); }
-    .relay-btn.relay-on-led { border-color: rgba(250, 204, 21, 0.65); background: rgba(250, 204, 21, 0.12); }
-    .relay-btn.relay-on-led .relay-badge { background: rgba(250, 204, 21, 0.22); color: #fde047; border: 1px solid rgba(250, 204, 21, 0.5); }
-    .relay-btn.relay-off { border-color: #334155; background: #0f172a; opacity: 0.82; }
-    .relay-btn.relay-off .relay-badge { background: rgba(100, 116, 139, 0.22); color: #94a3b8; border: 1px solid #475569; }
-
-    /* Virtual D-pad */
-    .dpad-container { display: grid; grid-template-columns: 60px 60px 60px; grid-template-rows: 52px 52px 52px; gap: 8px; justify-content: center; padding: 12px 0; }
-    .dpad-btn { background: #222e42; color: #fff; border: 1px solid #3c4f6b; border-radius: 8px; font-size: 1.2rem; display: flex; align-items: center; justify-content: center; cursor: pointer; user-select: none; touch-action: manipulation; }
-    .dpad-btn:active { background: #3b82f6; }
-
-    /* Câmera Stream (destaque central) */
-    .camera-feed { width: 100%; aspect-ratio: 4/3; max-height: 325px; background: #05080f; border-radius: 8px; display: flex; align-items: center; justify-content: center; overflow: hidden; border: 1px solid var(--border-color); position: relative; }
+    /* Câmera e sensores */
+    .camera-feed { width: 100%; aspect-ratio: 4/3; max-height: 560px; background: #06080b; border-radius: 12px; overflow: hidden; display: flex; align-items: center; justify-content: center; }
     .camera-feed img { width: 100%; height: 100%; object-fit: contain; }
-    .camera-toolbar { display: flex; gap: 6px; margin-top: 8px; justify-content: space-between; align-items: center; flex-wrap: wrap; }
+    .camera-toolbar { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+    .line-gauge-container { gap: 8px; } .gauge-labels { display: flex; justify-content: space-between; font-size: .8rem; color: var(--muted); } #line-err-text { color: var(--text); font-weight: 700; font-family: var(--mono); }
+    .line-track { height: 12px; border-radius: 8px; background: #0e131a; position: relative; overflow: hidden; }
+    .line-center-mark { position: absolute; left: 50%; top: 0; bottom: 0; width: 2px; background: #facc15; }
+    .line-cursor { position: absolute; top: 1px; width: 10px; height: 10px; border-radius: 50%; background: var(--ok); transform: translateX(-50%); transition: left .08s linear; }
+    .sonar-horizontal { display: grid; grid-template-columns: minmax(180px, 260px) 1fr; gap: 16px; align-items: center; }
+    #ultrasonic-canvas { width: 100%; height: auto; background: #080b10; border-radius: 12px; display: block; }
+    #profile-curve-preview { width: 100%; height: 90px; background: #080b10; border-radius: 10px; display: block; margin: 12px 0; }
+    .profile-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } .profile-btn { text-align: left; padding: 9px 12px; } .profile-btn small { display: block; color: var(--muted); font-weight: 500; font-size: .74rem; margin-top: 2px; }
+    .curve-mode-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
+    .row-between { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+    .mono-muted { font: .8rem var(--mono); color: var(--muted); }
 
-    /* Sub-bloco IMU */
-    .imu-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; text-align: center; }
-    .imu-cell { background: #0b1018; border: 1px solid #1e293b; border-radius: 7px; padding: 8px 4px; }
-    .imu-cell span { display: block; font-size: 0.67rem; color: var(--text-muted); margin-bottom: 2px; }
-    .imu-cell strong { font-size: 0.86rem; color: #38bdf8; font-family: ui-monospace, monospace; }
+    /* Motores */
+    .page-stack { display: flex; flex-direction: column; gap: 18px; }
+    .powertrain-top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; margin-bottom: 14px; } .row-wrap { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .motors-mode-banner { padding: 5px 12px; border-radius: 8px; font-size: .85rem; font-weight: 600; }
+    .motors-mode-usb { background: rgba(47,191,136,.15); color: #62d9a9; } .motors-mode-sim { background: var(--accent-bg); color: #8fc6ff; } .motors-mode-off { background: rgba(239,83,80,.15); color: #ff8b87; }
+    .motors-pt-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+    .mtr-kpi-val { font: 700 1.3rem var(--mono); } .mtr-kpi-sub { font-size: .76rem; color: var(--muted); font-family: var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .mtr-kpi-box.asym-warn { box-shadow: inset 0 0 0 1px var(--warn); background: rgba(242,169,59,.1); } .mtr-kpi-box.asym-crit { box-shadow: inset 0 0 0 1px var(--danger); background: rgba(239,83,80,.13); }
+    .motors-dual-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+    .motor-panel { display: flex; flex-direction: column; gap: 14px; } .motor-panel.motor-fault-active { border-color: var(--danger); }
+    .motor-panel-hdr { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; } .motor-title-wrap { display: flex; align-items: center; gap: 10px; }
+    .motor-id-led { width: 11px; height: 11px; border-radius: 50%; background: #475262; } .motor-id-led.online { background: var(--ok); } .motor-id-led.sim { background: var(--accent); } .motor-id-led.offline { background: var(--danger); }
+    .motor-id-led.blinking { animation: ident .22s infinite alternate; } @keyframes ident { from { background: #38bdf8; } to { background: #facc15; } }
+    .mtr-port-tag { font: .76rem var(--mono); color: var(--muted); }
+    .motor-hdr-pills { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .motor-section { display: flex; flex-direction: column; gap: 10px; padding: 14px; background: var(--panel-2); border-radius: 12px; }
+    .motor-sec-hdr { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: .9rem; font-weight: 700; }
+    .motor-section .mtr-cell { background: var(--panel); }
+    .motor-metrics-3col { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 8px; } .motor-metrics-2col { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px; }
+    .mtr-bar-wrap { display: flex; flex-direction: column; gap: 5px; } .mtr-bar-labels { display: flex; justify-content: space-between; gap: 8px; font: .74rem var(--mono); color: var(--muted); }
+    .mtr-bidir-track, .mtr-unidir-track { position: relative; height: 12px; overflow: hidden; border-radius: 99px; background: #0e131a; }
+    .mtr-bidir-zero { position: absolute; left: 50%; top: 0; bottom: 0; width: 2px; background: rgba(233,237,242,.5); z-index: 3; }
+    .mtr-bidir-fill { position: absolute; top: 1px; bottom: 1px; background: var(--ok); border-radius: 99px; transition: left .09s linear, width .09s linear; }
+    .mtr-bidir-target { position: absolute; top: 0; bottom: 0; width: 3px; background: var(--accent); z-index: 4; transform: translateX(-50%); transition: left .09s linear; }
+    .mtr-unidir-fill { height: 100%; width: 0; border-radius: 99px; background: var(--ok); transition: width .1s linear, background-color .18s; }
+    .mtr-zone-mark { position: absolute; top: 0; bottom: 0; width: 2px; background: rgba(233,237,242,.3); }
+    .mtr-fault-grid { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 6px; }
+    .mtr-fault-chip { display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 7px 9px; border-radius: 8px; background: var(--panel); color: var(--muted); font-size: .76rem; font-weight: 600; }
+    .flt-lbl { display: inline-flex; align-items: center; gap: 6px; } .flt-dot { width: 7px; height: 7px; border-radius: 50%; background: #3a4656; } .flt-state { font: 700 .68rem var(--mono); }
+    .mtr-fault-chip.flt-sticky { background: rgba(242,169,59,.16); color: #f6c46f; } .flt-sticky .flt-dot { background: var(--warn); }
+    .mtr-fault-chip.flt-active { background: rgba(239,83,80,.24); color: #ffc4c2; animation: pulse 1s infinite; } .flt-active .flt-dot { background: var(--danger); }
+    .motors-chart-toolbar, .scope-toolbar-row, .agvlog-toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; }
+    .motors-chart-modes, .toolbar-group { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .toolbar-label { font-size: .82rem; color: var(--muted); font-weight: 600; margin-right: 2px; }
+    .mtr-legend-items { display: flex; flex-wrap: wrap; gap: 14px; font-size: .8rem; } .mtr-legend-item { display: inline-flex; align-items: center; gap: 6px; } .mtr-legend-swatch { width: 16px; height: 3px; border-radius: 2px; } .mtr-legend-swatch.dashed { background: transparent !important; border-top: 2.5px dashed currentColor; height: 0; }
+    .motors-chart-legend { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; align-items: center; }
+    .motors-canvas-wrap, .scope-canvas-wrap { position: relative; width: 100%; background: #080b10; border-radius: 12px; overflow: hidden; } .motors-canvas-wrap { height: 300px; } .scope-canvas-wrap { height: 300px; }
+    .motors-canvas-wrap canvas, .scope-canvas-wrap canvas { width: 100%; height: 100%; display: block; cursor: crosshair; }
 
-    /* Radar Ultrassônico Dual Frontal (layout horizontal compacto) */
-    .sonar-horizontal {
-      display: grid; grid-template-columns: 225px 1fr; gap: 12px; align-items: center;
-    }
-    @media (max-width: 560px) {
-      .sonar-horizontal { grid-template-columns: 1fr; }
-    }
-    #ultrasonic-canvas {
-      background: #070b12; border-radius: 9px; border: 1px solid #1e3a5f;
-      box-shadow: inset 0 0 20px rgba(14, 165, 233, 0.12); width: 100%; max-width: 225px; height: auto; display: block; margin: 0 auto;
-    }
-    .sonar-metrics { display: flex; flex-direction: column; gap: 7px; }
-    .sonar-stat {
-      background: #0b1018; border: 1px solid #1e293b; border-radius: 7px;
-      padding: 7px 10px; display: flex; flex-direction: column; gap: 2px;
-    }
-    .sonar-stat span { font-size: 0.68rem; color: var(--text-muted); text-transform: uppercase; }
-    .sonar-stat strong { font-size: 0.88rem; font-family: ui-monospace, monospace; color: #f1f5f9; }
+    /* Telemetria (osciloscópio) e AGVLog */
+    .scope-toolbar { display: flex; flex-direction: column; gap: 12px; margin-bottom: 18px; }
+    .scopes-container { display: grid; gap: 18px; margin-bottom: 18px; } .scope-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 12px; } .scope-title-group { display: flex; align-items: center; gap: 10px; } .scope-title-group h3 { font-size: 1rem; }
+    .scope-readout { font: .8rem var(--mono); color: var(--muted); } .scope-chips { display: flex; flex-wrap: wrap; gap: 6px; min-height: 28px; margin-bottom: 12px; }
+    .signal-chip { display: inline-flex; align-items: center; gap: 7px; padding: 4px 10px; border-radius: 99px; background: var(--panel-2); font-size: .8rem; font-weight: 600; } .signal-chip .dot { width: 9px; height: 9px; border-radius: 50%; } .signal-chip button { border: 0; background: none; color: var(--muted); font-weight: 700; } .signal-chip button:hover { color: var(--danger); }
+    .metrics-card { overflow-x: auto; margin-bottom: 18px; } .metrics-table { width: 100%; border-collapse: collapse; font-size: .86rem; }
+    .metrics-table th { text-align: left; color: var(--muted); font-weight: 600; padding: 8px; border-bottom: 1px solid var(--line); } .metrics-table td { padding: 8px; border-bottom: 1px solid var(--line); font-family: var(--mono); white-space: nowrap; } .metrics-table td.label-col { font-family: inherit; font-weight: 600; }
+    .node-catalog-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 18px; } .node-card { display: flex; flex-direction: column; gap: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
+    .node-signal-list { display: flex; flex-direction: column; gap: 6px; } .node-signal-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 9px 11px; background: var(--panel-2); border-radius: 10px; }
+    .node-signal-info { display: flex; flex-direction: column; min-width: 0; } .node-signal-name { font-size: .88rem; font-weight: 600; display: flex; align-items: center; gap: 6px; } .node-signal-topic { font: .74rem var(--mono); color: var(--muted); }
+    .node-signal-right { display: flex; align-items: center; gap: 10px; } .node-signal-val { font: 700 .86rem var(--mono); min-width: 80px; text-align: right; } .scope-assign-btns { display: flex; gap: 4px; }
+    .agvlog-toolbar { margin-bottom: 14px; } .agvlog-input, .agvlog-select { height: 36px; padding: 0 12px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; } .agvlog-input:focus, .agvlog-select:focus { border-color: var(--accent); outline: 0; } .agvlog-input { min-width: 220px; }
+    .agvlog-terminal { height: calc(100vh - 190px); min-height: 320px; overflow-y: auto; padding: 8px; background: #080b10; border-radius: 14px; font: .84rem var(--mono); }
+    .log-row { display: flex; gap: 12px; padding: 3px 8px; border-radius: 4px; } .log-row:hover { background: rgba(74,163,255,.07); }
+    .log-ts { color: #5d6a7c; min-width: 68px; } .log-lvl { font-weight: 800; min-width: 52px; } .log-node { color: #7fb8f5; min-width: 130px; } .log-msg { flex: 1; }
+    .log-lvl-DEBUG { color: var(--muted); } .log-lvl-INFO { color: #62d9a9; } .log-lvl-WARN { color: #f6c46f; } .log-lvl-ERROR, .log-lvl-FATAL { color: #ff8b87; }
+    .log-row-WARN { background: rgba(242,169,59,.07); } .log-row-ERROR, .log-row-FATAL { background: rgba(239,83,80,.11); }
+    .tab-pane { display: none; } .tab-pane.active { display: block; }
 
-    /* Sistema de Abas Principais */
-    .nav-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
-    .tab-btn {
-      padding: 7px 13px; border-radius: 8px; border: 1px solid var(--border-color);
-      background: #111827; color: var(--text-muted); font-weight: 700; font-size: 0.82rem;
-      cursor: pointer; transition: 0.15s; display: inline-flex; align-items: center; gap: 7px;
-    }
-    .tab-btn:hover { color: #fff; border-color: #38bdf8; }
-    .tab-btn.active { background: #0c2444; color: #38bdf8; border-color: #38bdf8; box-shadow: 0 0 10px rgba(56, 189, 248, 0.18); }
-    .tab-pane { display: none; }
-    .tab-pane.active { display: block; }
-
-    /* Aba Osciloscópio & Telemetria por Node */
-    .scope-toolbar {
-      background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 10px;
-      padding: 12px 14px; margin-bottom: 14px; display: flex; flex-direction: column; gap: 10px;
-    }
-    .scope-toolbar-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
-    .toolbar-group { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-    .toolbar-label { font-size: 0.78rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px; margin-right: 4px; }
-    .btn-preset {
-      padding: 5px 10px; font-size: 0.78rem; border-radius: 6px; border: 1px solid #2b3b52;
-      background: #0f172a; color: #cbd5e1; cursor: pointer; font-weight: 600; transition: 0.15s;
-    }
-    .btn-preset:hover { border-color: #38bdf8; color: #fff; }
-    .btn-preset.active { background: #0369a1; border-color: #38bdf8; color: #fff; }
-
-    .scopes-container { display: grid; grid-template-columns: 1fr; gap: 14px; margin-bottom: 14px; }
-    .scope-card { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 10px; padding: 14px; }
-    .scope-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; }
-    .scope-title-group { display: flex; align-items: center; gap: 10px; }
-    .scope-title-group h3 { font-size: 0.92rem; color: #e2e8f0; text-transform: uppercase; letter-spacing: 0.5px; }
-    .scope-readout { font-size: 0.78rem; font-family: ui-monospace, monospace; color: #38bdf8; background: #0b1018; padding: 3px 9px; border-radius: 5px; border: 1px solid #1e293b; }
-    .scope-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; min-height: 24px; }
-    .signal-chip {
-      display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px;
-      background: #0b1018; border: 1px solid #334155; font-size: 0.75rem; font-weight: 600; color: #e2e8f0;
-    }
-    .signal-chip .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
-    .signal-chip button { background: none; border: none; color: #94a3b8; cursor: pointer; font-weight: 700; font-size: 0.85rem; line-height: 1; padding-left: 2px; }
-    .signal-chip button:hover { color: #f87171; }
-    .scope-canvas-wrap { width: 100%; height: 290px; position: relative; background: #060a10; border-radius: 8px; border: 1px solid #1e293b; overflow: hidden; }
-    .scope-canvas-wrap canvas { width: 100%; height: 100%; display: block; cursor: crosshair; }
-
-    /* Tabela de Métricas do Escopo */
-    .metrics-card { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 10px; padding: 14px; margin-bottom: 16px; overflow-x: auto; }
-    .metrics-table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
-    .metrics-table th { text-align: left; color: var(--text-muted); font-weight: 700; padding: 7px 8px; border-bottom: 1px solid var(--border-color); text-transform: uppercase; font-size: 0.72rem; }
-    .metrics-table td { padding: 7px 8px; border-bottom: 1px solid #1e293b; font-family: ui-monospace, monospace; color: #e2e8f0; white-space: nowrap; }
-    .metrics-table td.label-col { font-family: 'Segoe UI', sans-serif; font-weight: 600; }
-
-    /* Catálogo por Node ROS 2 */
-    .node-catalog-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 14px; }
-    .node-card { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 8px; }
-    .node-signal-list { display: flex; flex-direction: column; gap: 6px; }
-    .node-signal-row {
-      display: flex; justify-content: space-between; align-items: center; gap: 8px;
-      padding: 7px 9px; border-radius: 6px; background: #0b1018; border: 1px solid #1e293b;
-      transition: 0.12s;
-    }
-    .node-signal-row:hover { border-color: #334155; }
-    .node-signal-info { display: flex; flex-direction: column; min-width: 0; }
-    .node-signal-name { font-size: 0.82rem; font-weight: 600; color: #e2e8f0; display: flex; align-items: center; gap: 6px; }
-    .node-signal-topic { font-size: 0.70rem; font-family: ui-monospace, monospace; color: #64748b; }
-    .node-signal-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
-    .node-signal-val { font-family: ui-monospace, monospace; font-size: 0.82rem; font-weight: 700; color: #38bdf8; min-width: 78px; text-align: right; }
-    .scope-assign-btns { display: flex; gap: 4px; }
-    .assign-btn {
-      padding: 3px 7px; font-size: 0.70rem; font-weight: 800; border-radius: 4px;
-      border: 1px solid #334155; background: #1e293b; color: #94a3b8; cursor: pointer;
-    }
-    .assign-btn.active { color: #06121e; border-color: transparent; }
-
-    /* Card de Perfis de Movimento & Curva de Aceleração */
-    .profile-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px; }
-    .profile-btn {
-      padding: 6px 8px; border-radius: 7px; border: 1px solid #2b3b52; background: #0f172a;
-      color: #cbd5e1; cursor: pointer; text-align: left; transition: 0.15s; font-size: 0.76rem; font-weight: 700;
-    }
-    .profile-btn small { display: block; font-size: 0.66rem; font-weight: 500; color: var(--text-muted); margin-top: 1px; }
-    .profile-btn:hover { border-color: #38bdf8; }
-    .profile-btn.active { background: rgba(14, 165, 233, 0.18); border-color: #38bdf8; color: #fff; box-shadow: 0 0 8px rgba(56, 189, 248, 0.15); }
-    .curve-mode-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin-bottom: 8px; }
-    .curve-btn {
-      padding: 5px 4px; border-radius: 6px; border: 1px solid #2b3b52; background: #111827;
-      color: #94a3b8; font-size: 0.71rem; font-weight: 700; cursor: pointer; text-align: center; transition: 0.15s;
-    }
-    .curve-btn.active { background: rgba(16, 185, 129, 0.18); border-color: #10b981; color: #6ee7b7; }
-    #profile-curve-preview { width: 100%; height: 78px; background: #070b12; border: 1px solid #1e293b; border-radius: 6px; margin-bottom: 8px; display: block; }
-    .slider-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; margin-bottom: 8px; }
-    .slider-item { display: flex; flex-direction: column; gap: 2px; }
-    .slider-item label { display: flex; justify-content: space-between; font-size: 0.70rem; color: var(--text-muted); }
-    .slider-item label strong { color: #38bdf8; font-family: ui-monospace, monospace; }
-    .slider-item input[type="range"] { width: 100%; accent-color: #38bdf8; cursor: pointer; }
-
-    /* Barra FRC Driver Station (LEDs + Deploy Info + Atalho Espaco E-STOP) */
-    .ds-leds { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-    .ds-led-item {
-      display: inline-flex; align-items: center; gap: 6px; font-size: 0.70rem; font-weight: 800;
-      letter-spacing: 0.4px; color: #cbd5e1; background: #0b1018; border: 1px solid #1e293b;
-      padding: 3px 8px; border-radius: 6px;
-    }
-    .ds-dot { width: 9px; height: 9px; border-radius: 3px; display: inline-block; background: #475569; }
-    .ds-dot.ok { background: #10b981; box-shadow: 0 0 7px rgba(16, 185, 129, 0.8); }
-    .ds-dot.warn { background: #f59e0b; box-shadow: 0 0 7px rgba(245, 158, 11, 0.75); }
-    .ds-dot.err { background: #ef4444; box-shadow: 0 0 7px rgba(239, 68, 68, 0.8); }
-    .ds-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 0.72rem; font-family: ui-monospace, monospace; color: #94a3b8; }
-    .ds-deploy-badge { background: #0c192c; color: #38bdf8; border: 1px solid #1e3a5f; padding: 3px 8px; border-radius: 6px; font-weight: 700; }
-    .ds-hotkey { background: rgba(220, 38, 38, 0.14); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.45); padding: 3px 8px; border-radius: 6px; font-weight: 700; }
-
-    /* Aba 3: AGVLog (Console RioLog ao Vivo) */
-    .agvlog-toolbar {
-      background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 10px;
-      padding: 10px 14px; margin-bottom: 12px; display: flex; flex-wrap: wrap;
-      align-items: center; justify-content: space-between; gap: 10px;
-    }
-    .agvlog-input, .agvlog-select {
-      background: #0b1018; border: 1px solid #334155; color: #e2e8f0; border-radius: 6px;
-      padding: 5px 9px; font-size: 0.80rem; outline: none;
-    }
-    .agvlog-input:focus, .agvlog-select:focus { border-color: #38bdf8; }
-    .agvlog-terminal {
-      background: #05080e; border: 1px solid #1e293b; border-radius: 10px; padding: 12px;
-      height: 540px; overflow-y: auto; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: 0.80rem; line-height: 1.48; color: #e2e8f0;
-    }
-    .log-row { display: flex; gap: 8px; padding: 2px 4px; border-bottom: 1px solid rgba(30, 41, 59, 0.45); word-break: break-word; }
-    .log-row:hover { background: rgba(56, 189, 248, 0.06); }
-    .log-ts { color: #64748b; flex-shrink: 0; min-width: 64px; }
-    .log-lvl { font-weight: 800; flex-shrink: 0; min-width: 50px; }
-    .log-node { color: #38bdf8; flex-shrink: 0; min-width: 125px; }
-    .log-msg { color: #e2e8f0; flex: 1; }
-    .log-lvl-DEBUG { color: #94a3b8; }
-    .log-lvl-INFO { color: #34d399; }
-    .log-lvl-WARN { color: #fbbf24; }
-    .log-lvl-ERROR, .log-lvl-FATAL { color: #f87171; }
-    .log-row-WARN { background: rgba(245, 158, 11, 0.06); }
-    .log-row-ERROR, .log-row-FATAL { background: rgba(239, 68, 68, 0.10); }
-
-    /* Painel de Joystick USB / Gamepad API no Card 1 */
-    .joy-box {
-      background: #0b1018; border: 1px solid #1e293b; border-radius: 10px;
-      padding: 10px 12px; margin-bottom: 10px;
-    }
-    .joy-top {
-      display: flex; align-items: center; justify-content: space-between;
-      gap: 8px; flex-wrap: wrap; margin-bottom: 8px;
-    }
-    .joy-select-row {
-      display: flex; align-items: center; gap: 6px; margin-bottom: 8px;
-    }
-    .joy-select {
-      flex: 1; min-width: 0; background: #0f172a; border: 1px solid #334155;
-      color: #e2e8f0; border-radius: 6px; padding: 5px 8px; font-size: 0.76rem;
-    }
-    .joy-body {
-      display: grid; grid-template-columns: 86px 1fr; gap: 10px; align-items: center;
-    }
-    .joy-pad-canvas {
-      width: 84px; height: 84px; background: #05080e; border: 1px solid #1e293b;
-      border-radius: 10px; display: block;
-    }
-    .joy-readout {
-      display: flex; flex-direction: column; gap: 5px; font-size: 0.76rem;
-    }
-    .joy-kv {
-      display: flex; justify-content: space-between; gap: 8px;
-      font-family: ui-monospace, monospace; color: #cbd5e1;
-    }
-    .joy-kv strong { color: #38bdf8; }
-    .joy-sliders {
-      display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px;
-    }
-    .joy-sliders label {
-      display: flex; justify-content: space-between; font-size: 0.71rem;
-      color: var(--text-muted); margin-bottom: 2px;
-    }
-    .joy-sliders input[type="range"] { width: 100%; accent-color: #38bdf8; }
-    .joy-legend {
-      margin-top: 7px; font-size: 0.70rem; color: #94a3b8; line-height: 1.4;
-      border-top: 1px solid #1e293b; padding-top: 6px;
-    }
-    .joy-warn-box {
-      display: none; margin-top: 7px; padding: 7px 9px; border-radius: 7px;
-      background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.45);
-      color: #fde68a; font-size: 0.72rem; line-height: 1.4;
-    }
-    .joy-warn-box code {
-      background: rgba(15, 23, 42, 0.9); color: #38bdf8; padding: 1px 4px;
-      border-radius: 4px; font-size: 0.70rem; word-break: break-all;
-    }
-    .ds-dot.info { background: #38bdf8; box-shadow: 0 0 8px rgba(56, 189, 248, 0.85); }
-
-    /* ===================================================================== */
-    /* ABA 4: MOTORES BRUSHLESS REV NEO v1.1 & CONTROLADORES SPARK MAX USB   */
-    /* ===================================================================== */
-    .pill-warn {
-      background: rgba(245, 158, 11, 0.16); color: #fbbf24;
-      border: 1px solid rgba(245, 158, 11, 0.45);
-    }
-    .pill-sim {
-      background: rgba(6, 182, 212, 0.16); color: #22d3ee;
-      border: 1px solid rgba(6, 182, 212, 0.45);
-    }
-    .motors-powertrain-bar {
-      background: linear-gradient(180deg, #151f30 0%, #111827 100%);
-      border: 1px solid var(--border-color); border-radius: 10px;
-      padding: 12px 14px; margin-bottom: 12px;
-      display: flex; flex-direction: column; gap: 11px;
-    }
-    .motors-pt-top {
-      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;
-      border-bottom: 1px solid #1e293b; padding-bottom: 9px;
-    }
-    .motors-pt-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
-    .motors-mode-banner {
-      display: inline-flex; align-items: center; gap: 6px;
-      padding: 4px 11px; border-radius: 7px; font-size: 0.75rem; font-weight: 800;
-      letter-spacing: 0.4px; text-transform: uppercase;
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    }
-    .motors-mode-usb {
-      background: rgba(16, 185, 129, 0.16); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.5);
-    }
-    .motors-mode-sim {
-      background: rgba(6, 182, 212, 0.16); color: #67e8f9; border: 1px solid rgba(6, 182, 212, 0.5);
-    }
-    .motors-mode-off {
-      background: rgba(239, 68, 68, 0.14); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.45);
-    }
-    .motors-pt-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
-    .btn-mtr-action {
-      padding: 6px 11px; font-size: 0.75rem; font-weight: 700; border-radius: 7px;
-      border: 1px solid #334155; background: #0f172a; color: #e2e8f0; cursor: pointer;
-      transition: 0.15s; display: inline-flex; align-items: center; gap: 5px;
-    }
-    .btn-mtr-action:hover { border-color: #38bdf8; color: #fff; background: #16243a; }
-    .btn-mtr-action.has-sticky {
-      border-color: #f59e0b; background: rgba(245, 158, 11, 0.16); color: #fde68a;
-      box-shadow: 0 0 10px rgba(245, 158, 11, 0.25);
-    }
-
-    .motors-pt-kpis {
-      display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px;
-    }
-    @media (max-width: 1240px) {
-      .motors-pt-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-    }
-    @media (max-width: 680px) {
-      .motors-pt-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    }
-    .mtr-kpi-box {
-      background: #0b1018; border: 1px solid #1e293b; border-radius: 8px;
-      padding: 8px 10px; display: flex; flex-direction: column; gap: 3px; min-width: 0;
-      transition: border-color 0.18s, box-shadow 0.18s;
-    }
-    .mtr-kpi-box.asym-warn {
-      border-color: rgba(245, 158, 11, 0.7);
-      background: rgba(120, 53, 15, 0.18);
-    }
-    .mtr-kpi-box.asym-crit {
-      border-color: #ef4444;
-      background: rgba(127, 29, 29, 0.24);
-      box-shadow: 0 0 12px rgba(239, 68, 68, 0.25);
-    }
-    .mtr-kpi-lbl {
-      font-size: 0.66rem; font-weight: 700; color: var(--text-muted);
-      text-transform: uppercase; letter-spacing: 0.4px;
-    }
-    .mtr-kpi-val {
-      font-size: 0.96rem; font-weight: 800; color: #f8fafc;
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-variant-numeric: tabular-nums;
-    }
-    .mtr-kpi-sub {
-      font-size: 0.67rem; color: #64748b; font-family: ui-monospace, monospace;
-      font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-    }
-
-    /* Painéis Gêmeos Lado a Lado (CAN ID 1 Esq | CAN ID 2 Dir) */
-    .motors-dual-grid {
-      display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px;
-    }
-    @media (max-width: 1020px) {
-      .motors-dual-grid { grid-template-columns: 1fr; }
-    }
-    .motor-panel {
-      background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 10px;
-      padding: 12px 14px; display: flex; flex-direction: column; gap: 10px;
-      transition: border-color 0.2s, box-shadow 0.2s;
-    }
-    .motor-panel.motor-fault-active {
-      border-color: #ef4444;
-      box-shadow: 0 0 16px rgba(239, 68, 68, 0.28);
-    }
-    .motor-panel-hdr {
-      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;
-      border-bottom: 1px solid var(--border-color); padding-bottom: 8px;
-    }
-    .motor-title-wrap { display: flex; align-items: center; gap: 8px; }
-    .motor-title-wrap h2 {
-      font-size: 0.88rem; font-weight: 800; color: #f1f5f9; letter-spacing: 0.4px; text-transform: uppercase;
-    }
-    .motor-id-led {
-      width: 10px; height: 10px; border-radius: 50%; background: #334155;
-      display: inline-block; flex-shrink: 0; transition: 0.15s;
-    }
-    .motor-id-led.online { background: #10b981; box-shadow: 0 0 8px rgba(16, 185, 129, 0.85); }
-    .motor-id-led.sim { background: #06b6d4; box-shadow: 0 0 8px rgba(6, 182, 212, 0.85); }
-    .motor-id-led.offline { background: #ef4444; }
-    .motor-id-led.blinking {
-      animation: sparkmax-identify-blink 0.22s infinite alternate !important;
-    }
-    @keyframes sparkmax-identify-blink {
-      0% { background: #38bdf8; box-shadow: 0 0 14px #38bdf8; transform: scale(1.25); }
-      100% { background: #facc15; box-shadow: 0 0 14px #facc15; transform: scale(0.95); }
-    }
-    .motor-hdr-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
-    .mtr-port-tag {
-      font-size: 0.68rem; font-family: ui-monospace, monospace; font-weight: 700;
-      color: #93c5fd; background: #0b1322; border: 1px solid #1e3a5f;
-      padding: 2px 7px; border-radius: 5px;
-    }
-
-    .motor-section {
-      background: #0d131f; border: 1px solid #1e293b; border-radius: 8px;
-      padding: 9px 11px; display: flex; flex-direction: column; gap: 7px;
-    }
-    .motor-sec-hdr {
-      display: flex; justify-content: space-between; align-items: center; gap: 6px;
-      font-size: 0.70rem; font-weight: 800; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.45px;
-    }
-    .motor-metrics-3col {
-      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px;
-    }
-    .motor-metrics-2col {
-      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px;
-    }
-    .mtr-cell {
-      background: #080c14; border: 1px solid #172234; border-radius: 6px;
-      padding: 6px 8px; display: flex; flex-direction: column; gap: 2px; min-width: 0;
-    }
-    .mtr-cell span {
-      font-size: 0.65rem; color: #64748b; text-transform: uppercase; letter-spacing: 0.3px;
-    }
-    .mtr-cell strong {
-      font-size: 0.86rem; font-weight: 700; color: #f1f5f9;
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-    }
-
-    /* Barras de Progresso Dinâmicas (RPM Bidirecional, Corrente 40A, Duty, Térmico) */
-    .mtr-bar-wrap { display: flex; flex-direction: column; gap: 4px; }
-    .mtr-bar-labels {
-      display: flex; justify-content: space-between; align-items: center;
-      font-size: 0.67rem; color: #64748b; font-family: ui-monospace, monospace;
-      font-variant-numeric: tabular-nums;
-    }
-    .mtr-bidir-track {
-      height: 12px; background: #162032; border-radius: 999px; position: relative;
-      overflow: hidden; border: 1px solid #243249;
-    }
-    .mtr-bidir-zero {
-      position: absolute; left: 50%; top: 0; bottom: 0; width: 2px;
-      background: rgba(248, 250, 252, 0.55); z-index: 3; transform: translateX(-50%);
-    }
-    .mtr-bidir-fill {
-      position: absolute; top: 1px; bottom: 1px; background: #10b981;
-      border-radius: 999px; transition: left 0.09s linear, width 0.09s linear, background-color 0.15s;
-      z-index: 1;
-    }
-    .mtr-bidir-target {
-      position: absolute; top: 0; bottom: 0; width: 3px; background: #38bdf8;
-      box-shadow: 0 0 6px #38bdf8; z-index: 4; transform: translateX(-50%);
-      transition: left 0.09s linear;
-    }
-
-    .mtr-unidir-track {
-      height: 11px; background: #162032; border-radius: 999px; position: relative;
-      overflow: hidden; border: 1px solid #243249;
-    }
-    .mtr-unidir-fill {
-      height: 100%; width: 0%; border-radius: 999px; background: #10b981;
-      transition: width 0.10s linear, background-color 0.18s ease;
-    }
-    .mtr-zone-mark {
-      position: absolute; top: 0; bottom: 0; width: 1.5px;
-      background: rgba(248, 250, 252, 0.32); pointer-events: none;
-    }
-
-    /* Matriz de Diagnóstico de Falhas SPARK MAX (8 Chips por Motor) */
-    .mtr-fault-grid {
-      display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px;
-    }
-    @media (max-width: 560px) {
-      .mtr-fault-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    }
-    .mtr-fault-chip {
-      display: flex; align-items: center; justify-content: space-between; gap: 4px;
-      padding: 5px 7px; border-radius: 6px; font-size: 0.68rem; font-weight: 700;
-      background: #080c14; border: 1px solid #1b2638; color: #64748b;
-      font-variant-numeric: tabular-nums; transition: 0.15s;
-    }
-    .mtr-fault-chip .flt-dot {
-      width: 7px; height: 7px; border-radius: 50%; background: #334155; flex-shrink: 0;
-    }
-    .mtr-fault-chip .flt-state {
-      font-size: 0.60rem; font-family: ui-monospace, monospace; font-weight: 800;
-      letter-spacing: 0.3px; opacity: 0.75;
-    }
-    .mtr-fault-chip.flt-sticky {
-      background: rgba(245, 158, 11, 0.16); border-color: rgba(245, 158, 11, 0.65); color: #fde68a;
-    }
-    .mtr-fault-chip.flt-sticky .flt-dot {
-      background: #f59e0b; box-shadow: 0 0 6px rgba(245, 158, 11, 0.8);
-    }
-    .mtr-fault-chip.flt-sticky .flt-state { color: #fbbf24; opacity: 1; }
-    .mtr-fault-chip.flt-active {
-      background: rgba(239, 68, 68, 0.24); border-color: #ef4444; color: #fecaca;
-      animation: pulse-yellow 0.9s infinite;
-    }
-    .mtr-fault-chip.flt-active .flt-dot {
-      background: #ef4444; box-shadow: 0 0 8px #ef4444;
-    }
-    .mtr-fault-chip.flt-active .flt-state { color: #fca5a5; opacity: 1; }
-
-    /* Analisador Gráfico Comparativo Dual-Motor */
-    .motors-chart-card {
-      background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 10px;
-      padding: 12px 14px; display: flex; flex-direction: column; gap: 10px;
-    }
-    .motors-chart-toolbar {
-      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;
-    }
-    .motors-chart-modes { display: flex; flex-wrap: wrap; gap: 6px; }
-    .btn-mtr-mode {
-      padding: 6px 11px; font-size: 0.76rem; font-weight: 700; border-radius: 7px;
-      border: 1px solid #2b3b52; background: #0f172a; color: #cbd5e1; cursor: pointer; transition: 0.15s;
-    }
-    .btn-mtr-mode:hover { border-color: #38bdf8; color: #fff; }
-    .btn-mtr-mode.active {
-      background: rgba(14, 165, 233, 0.2); border-color: #38bdf8; color: #38bdf8;
-      box-shadow: 0 0 10px rgba(56, 189, 248, 0.15);
-    }
-    .motors-chart-legend {
-      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;
-    }
-    .mtr-legend-items { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 0.74rem; color: #cbd5e1; }
-    .mtr-legend-item { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
-    .mtr-legend-swatch { width: 16px; height: 3px; border-radius: 2px; display: inline-block; }
-    .mtr-legend-swatch.dashed {
-      background: transparent !important; border-top: 2.5px dashed currentColor; height: 0;
-    }
-    .motors-canvas-wrap {
-      width: 100%; height: 285px; position: relative; background: #060a10;
-      border-radius: 8px; border: 1px solid #1e293b; overflow: hidden;
-    }
-    .motors-canvas-wrap canvas { width: 100%; height: 100%; display: block; cursor: crosshair; }
+    @media (max-width: 1280px) { .cockpit-grid { grid-template-columns: minmax(0,1fr) minmax(0,1fr); } .cockpit-col-right { grid-column: span 2; display: grid; grid-template-columns: 1fr 1fr; } .motors-dual-grid { grid-template-columns: 1fr; } }
+    @media (max-width: 900px) {
+      .app { grid-template-columns: 1fr; } .rail { position: static; height: auto; flex-direction: row; flex-wrap: wrap; align-items: center; padding: 10px 14px; border-right: 0; border-bottom: 1px solid var(--line); }
+      .brand { padding: 0 10px 0 0; } .nav-tabs { flex-direction: row; overflow-x: auto; } .tab-btn { width: auto; white-space: nowrap; } .rail-foot { margin: 0 0 0 auto; flex-direction: row; flex-wrap: wrap; border: 0; padding: 0; }
+      .main { padding: 0 14px 24px; } .command-bar { flex-wrap: wrap; } .cockpit-grid, .cockpit-col-right { display: flex; flex-direction: column; } .sonar-horizontal, .mtr-fault-grid { grid-template-columns: 1fr 1fr; }
+    }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
   </style>
 </head>
 <body>
-
-  <!-- Topo Unificado: Identidade + LEDs FRC Driver Station + Status -->
-  <header class="topbar">
-    <div class="brand">
-      <h1>🤖 ELETRON AGV <span>ROS 2 HUMBLE • HMI</span></h1>
-    </div>
-
-    <div class="ds-leds">
-      <div class="ds-led-item"><span class="ds-dot err" id="ds-led-comms"></span>COMMS</div>
-      <div class="ds-led-item"><span class="ds-dot err" id="ds-led-code"></span>ROBOT CODE</div>
-      <div class="ds-led-item"><span class="ds-dot err" id="ds-led-hw"></span>ESP32 / HW</div>
-      <div class="ds-led-item"><span class="ds-dot" id="ds-led-joy"></span>JOYSTICK</div>
-    </div>
-
-    <div class="header-status">
-      <span class="pill pill-neutral" id="ux-ping-pill" title="Latência de telemetria HTTP">-- ms</span>
-      <span class="pill pill-on" id="hw-safety-pill">SAFETY: INIT</span>
-      <span class="pill pill-on" id="header-state-pill">STATE: IDLE</span>
-      <div id="conn-badge" style="color: var(--color-danger);">● CONECTANDO...</div>
-    </div>
-  </header>
-
-  <!-- Sub-barra: Abas de Navegação + Metadados de Deploy & Atalho E-STOP -->
-  <div class="subbar">
+<div class="app">
+  <aside class="rail">
+    <div class="brand"><h1>Eletron AGV</h1><small>ROS 2 Humble</small></div>
     <nav class="nav-tabs">
-      <button class="tab-btn active" id="tab-btn-cockpit" onclick="switchTab('cockpit')">🕹️ Cockpit &amp; Operação</button>
-      <button class="tab-btn" id="tab-btn-motors" onclick="switchTab('motors')">⚡ Motores &amp; SPARK MAX <span class="pill pill-on" id="motors-tab-pill">--</span></button>
-      <button class="tab-btn" id="tab-btn-scope" onclick="switchTab('scope')">📈 Osciloscópio &amp; Telemetria</button>
-      <button class="tab-btn" id="tab-btn-agvlog" onclick="switchTab('agvlog')">📟 AGVLog <span class="pill pill-on" id="agvlog-count-pill">0</span></button>
+      <button class="tab-btn active" id="tab-btn-cockpit" onclick="switchTab('cockpit')">Cockpit</button>
+      <button class="tab-btn" id="tab-btn-motors" onclick="switchTab('motors')">Motores <span class="pill pill-on" id="motors-tab-pill">--</span></button>
+      <button class="tab-btn" id="tab-btn-scope" onclick="switchTab('scope')">Telemetria</button>
+      <button class="tab-btn" id="tab-btn-agvlog" onclick="switchTab('agvlog')">AGVLog <span class="pill pill-on" id="agvlog-count-pill">0</span></button>
     </nav>
-    <div class="ds-meta">
-      <span class="ds-deploy-badge" id="ds-deploy-badge">🤖 Conectando ao robô...</span>
-      <span class="ds-hotkey" title="Pressione a barra de espaço para parada de emergência imediata">⌨️ ESPAÇO = E-STOP</span>
+    <div class="rail-foot">
+      <div class="ds-led-item"><span class="ds-dot err" id="ds-led-comms"></span>Comunicação</div>
+      <div class="ds-led-item"><span class="ds-dot err" id="ds-led-code"></span>Código do robô</div>
+      <div class="ds-led-item"><span class="ds-dot err" id="ds-led-hw"></span>ESP32 / hardware</div>
+      <div class="ds-led-item"><span class="ds-dot" id="ds-led-joy"></span>Joystick</div>
+      <div class="rail-row"><span class="pill pill-on" id="hw-safety-pill">SAFETY: INIT</span><span class="pill pill-on" id="header-state-pill">STATE: IDLE</span></div>
+      <div class="rail-row"><div id="conn-badge" style="color: var(--color-danger);">● Conectando...</div><span class="pill pill-neutral" id="ux-ping-pill" title="Latência HTTP">-- ms</span></div>
+      <span id="ds-deploy-badge">Conectando ao robô...</span>
     </div>
-  </div>
+  </aside>
+  <main class="main">
+    <div class="command-bar">
+      <div id="status-banner" class="state-idle">Carregando status do AGV...</div>
+      <div class="command-actions">
+        <button class="btn btn-start" id="btn-cmd-start" onclick="sendCommand('start')" title="Iniciar seguidor de linha">▶ Iniciar</button>
+        <button class="btn btn-stop" id="btn-cmd-stop" onclick="sendCommand('stop')" title="Parada controlada do modo autônomo">Parar</button>
+        <button class="btn btn-reset" id="btn-reset" onclick="sendCommand('reset')" title="Rearme de segurança">Rearmar</button>
+        <button class="btn btn-estop" id="btn-cmd-estop" onclick="sendCommand('emergency')" title="Corte imediato, prioridade 255 (barra de espaço)">E-STOP <kbd>Espaço</kbd></button>
+      </div>
+    </div>
 
-  <!-- ABA 1: COCKPIT & OPERAÇÃO (UX Modular: Expansível, Retrátil e Ajustável) -->
   <div id="tab-cockpit" class="tab-pane active">
-
-    <!-- Faixa Superior: Estado Semântico + Comandos com Zona de Segurança (Lei de Fitts) -->
-    <div class="cockpit-command-bar">
-      <div id="status-banner" class="state-idle">
-        Carregando status do AGV...
+    <div class="viewbar">
+      <div class="seg" role="group" aria-label="Modo de visão">
+        <button class="ux-ws-btn active" id="ws-preset-completo" onclick="applyWorkspacePreset('completo')" title="Todos os painéis abertos">Completo</button>
+        <button class="ux-ws-btn" id="ws-preset-pilotagem" onclick="applyWorkspacePreset('pilotagem')" title="Câmera, teleoperação e ultrassônicos">Pilotagem</button>
+        <button class="ux-ws-btn" id="ws-preset-sintonia" onclick="applyWorkspacePreset('sintonia')" title="Câmera, perfis, telemetria e IMU">Sintonia</button>
+        <button class="ux-ws-btn" id="ws-preset-monitor" onclick="applyWorkspacePreset('monitor')" title="Somente leitura">Monitor</button>
       </div>
-      <div class="command-bar-actions">
-        <button class="btn btn-start" id="btn-cmd-start" onclick="sendCommand('start')" title="Iniciar seguidor de linha autônomo">▶ INICIAR</button>
-        <button class="btn btn-stop" id="btn-cmd-stop" onclick="sendCommand('stop')" title="Parada controlada do modo autônomo">⏹ PARAR</button>
-        <button class="btn btn-reset" id="btn-reset" onclick="sendCommand('reset')" title="Executar rearme de segurança">🔄 REARMAR</button>
-        <div class="safety-divider" aria-hidden="true"></div>
-        <button class="btn btn-estop" id="btn-cmd-estop" onclick="sendCommand('emergency')" title="Corte imediato Prioridade 255 (Atalho: Barra de Espaço)">🚨 E-STOP</button>
-      </div>
-    </div>
-
-    <!-- Barra de Workspace UX: Presets de Tarefa, Controle Global de Painéis, WASD e Reset -->
-    <div class="ux-workspace-bar">
-      <div class="ux-ws-group">
-        <span class="ux-ws-label">Modo de Visão:</span>
-        <button class="ux-ws-btn active" id="ws-preset-completo" onclick="applyWorkspacePreset('completo')" title="Todos os módulos abertos e balanceados">⚖️ Completo</button>
-        <button class="ux-ws-btn" id="ws-preset-pilotagem" onclick="applyWorkspacePreset('pilotagem')" title="Destaca Câmera, Teleoperação e Ultrassônicos; recolhe ajustes finos">🎮 Pilotagem</button>
-        <button class="ux-ws-btn" id="ws-preset-sintonia" onclick="applyWorkspacePreset('sintonia')" title="Destaca Câmera, Perfis de Aceleração, Telemetria e IMU">🎯 Sintonia</button>
-        <button class="ux-ws-btn" id="ws-preset-monitor" onclick="applyWorkspacePreset('monitor')" title="Somente leitura/monitoramento: recolhe controles manuais e relés">📊 Monitor</button>
-      </div>
-
-      <div class="ux-ws-group">
-        <span class="ux-hint" title="Arraste ⠿ para reordenar cards, arraste ⋮ entre colunas para ajustar largura e arraste a base do card para altura">⠿ Arrastável • ⋮ Colunas Ajustáveis</span>
-        <button class="ux-ws-btn" id="btn-kbd-wasd" onclick="toggleKeyboardTeleop()" title="Habilitar controle pelas teclas WASD / Setas do teclado">⌨️ WASD: OFF</button>
-        <button class="ux-ws-btn" onclick="expandOrCollapseAll(false)" title="Expandir todas as categorias">▾ Abrir Tudo</button>
-        <button class="ux-ws-btn" onclick="expandOrCollapseAll(true)" title="Recolher todas as categorias em barras compactas com resumo ao vivo">▸ Recolher Tudo</button>
-        <button class="ux-ws-btn" onclick="resetCockpitLayout()" title="Restaurar posição, tamanho e largura padrão de todas as colunas">↺ Resetar</button>
+      <div class="viewbar-right">
+        <button class="ux-ws-btn" id="btn-kbd-wasd" onclick="toggleKeyboardTeleop()" title="Controlar com WASD / setas">Teclado WASD: off</button>
+        <details class="ux-menu"><summary>Painéis</summary><div class="ux-menu-pop">
+          <button class="ux-ws-btn" onclick="expandOrCollapseAll(false)">Abrir todos</button>
+          <button class="ux-ws-btn" onclick="expandOrCollapseAll(true)">Recolher todos</button>
+          <button class="ux-ws-btn" onclick="resetCockpitLayout()">Restaurar padrão</button></div></details>
       </div>
     </div>
-
-    <!-- Grid 3 Colunas com Divisores Verticais Arrastáveis -->
     <div class="cockpit-grid" id="cockpit-grid">
-
-      <!-- =================================================================== -->
-      <!-- COLUNA ESQUERDA                                                     -->
-      <!-- =================================================================== -->
       <div class="cockpit-col" id="col-left" data-col="left">
-
-        <!-- Módulo 1: Teleoperação Manual -->
-        <div class="card ux-module" id="mod-teleop" data-module="mod-teleop" data-size="md">
+        <section class="card ux-module" id="mod-teleop" data-module="mod-teleop" data-size="md">
           <div class="card-header">
-            <div class="ux-header-left" onclick="toggleModuleCollapse('mod-teleop')" title="Clique para retrair ou expandir">
-              <span class="ux-drag-handle" title="Arraste para mover este painel">⠿</span>
-              <span class="ux-chevron">▾</span>
-              <h2>Teleoperação Manual</h2>
-              <span class="ux-collapsed-summary" id="sum-mod-teleop">LIVRE</span>
+            <div class="ux-header-left" onclick="toggleModuleCollapse('mod-teleop')" title="Recolher ou expandir">
+              <span class="ux-drag-handle"></span><span class="ux-chevron">▾</span>
+              <h2>Teleoperação</h2><span class="ux-collapsed-summary" id="sum-mod-teleop">Livre</span>
             </div>
-            <div class="ux-header-right">
-              <span class="pill pill-off" id="badge-joy-mux">AUTÔNOMO LIVRE</span>
-              <button class="ux-icon-btn" id="size-btn-mod-teleop" onclick="cycleModuleSize('mod-teleop')" title="Ajustar densidade/tamanho (P / M / G)">M</button>
-              <button class="ux-icon-btn" id="spot-btn-mod-teleop" onclick="toggleModuleSpotlight('mod-teleop')" title="Maximizar painel (Esc para sair)">⤢</button>
+            <div class="ux-header-right"><span class="pill pill-off" id="badge-joy-mux">Autônomo livre</span>
+              <button class="ux-icon-btn" id="size-btn-mod-teleop" onclick="cycleModuleSize('mod-teleop')">M</button>
+              <button class="ux-icon-btn" id="spot-btn-mod-teleop" onclick="toggleModuleSpotlight('mod-teleop')" title="Ampliar (Esc fecha)">⤢</button>
             </div>
           </div>
-
           <div class="ux-module-body" id="body-mod-teleop">
-            <div class="seg-tabs">
-              <button class="seg-btn active" id="seg-btn-joy" onclick="switchManualMode('joy')">🎮 Joystick USB</button>
-              <button class="seg-btn" id="seg-btn-dpad" onclick="switchManualMode('dpad')">🕹️ D-Pad / WASD</button>
-            </div>
-
-            <!-- Sub-aba 1: Joystick USB / Bluetooth (Web Gamepad API) -->
-            <div id="manual-pane-joy" class="subpane active">
-              <div class="joy-box" style="margin-bottom: 0;">
-                <div class="joy-top">
-                  <span style="font-size: 0.74rem; font-weight: 700; color: #e2e8f0;">Controle Conectado</span>
-                  <div style="display: flex; align-items: center; gap: 6px;">
-                    <span class="pill pill-off" id="badge-joy-status">DESCONECTADO</span>
-                    <button class="btn-mini active" id="btn-joy-toggle" onclick="toggleGamepadEnabled()">Ativo</button>
-                  </div>
-                </div>
-
-                <div class="joy-select-row">
-                  <select class="joy-select" id="joy-select" onchange="onSelectGamepad()">
-                    <option value="">Plugue o joystick e aperte um botão...</option>
-                  </select>
-                  <label style="display: inline-flex; align-items: center; gap: 4px; font-size: 0.70rem; color: #94a3b8; white-space: nowrap; cursor: pointer;">
-                    <input type="checkbox" id="chk-joy-inv-turn"> Inv. Giro
-                  </label>
-                </div>
-
-                <div class="joy-body">
-                  <canvas id="joy-stick-canvas" class="joy-pad-canvas" width="84" height="84"></canvas>
-                  <div class="joy-readout">
-                    <div class="joy-kv"><span>Linear (V):</span><strong id="joy-val-v">+0.00 m/s</strong></div>
-                    <div class="joy-kv"><span>Angular (W):</span><strong id="joy-val-w">+0.00 rad/s</strong></div>
-                    <div class="joy-kv"><span>Perfil:</span><strong id="joy-val-mode" style="color: #94a3b8;">NEUTRO</strong></div>
-                    <div class="joy-kv"><span>Mux:</span><strong id="joy-val-mux" style="color: #10b981;">LIBERADO</strong></div>
-                  </div>
-                </div>
-
-                <div class="joy-sliders">
-                  <div>
-                    <label><span>Vel. Máx:</span><strong id="lbl-joy-maxv">0.40 m/s</strong></label>
-                    <input type="range" id="rng-joy-maxv" min="0.15" max="0.75" step="0.05" value="0.40" oninput="onJoySettingsChange()">
-                  </div>
-                  <div>
-                    <label><span>Deadzone:</span><strong id="lbl-joy-dz">0.12</strong></label>
-                    <input type="range" id="rng-joy-dz" min="0.05" max="0.30" step="0.01" value="0.12" oninput="onJoySettingsChange()">
-                  </div>
-                </div>
-
-                <div class="joy-legend">
-                  <b>Stick:</b> Mover • <b>RT/RB:</b> Turbo • <b>LT/LB:</b> Precisão •
-                  <b>A:</b> Start • <b>X:</b> Stop • <b>B:</b> E-Stop • <b>Y:</b> Reset
-                </div>
-
-                <div class="joy-warn-box" id="joy-insecure-warn">
-                  ⚠️ <b>Gamepad API bloqueada em HTTP</b> (<code id="joy-origin-text"></code>).<br>
-                  Libere em <code>chrome://flags/#unsafely-treat-insecure-origin-as-secure</code> adicionando <code id="joy-origin-copy"></code> ou acesse via <code>http://localhost:8080</code>.
-                </div>
-              </div>
-            </div>
-
-            <!-- Sub-aba 2: D-Pad Virtual (Mouse / Touch / WASD) -->
-            <div id="manual-pane-dpad" class="subpane">
-              <div class="dpad-container">
-                <div></div>
-                <button class="dpad-btn" onmousedown="startTeleop(0.25, 0)" onmouseup="stopTeleop()" onmouseleave="stopTeleopIfActive()" ontouchstart="startTeleop(0.25, 0); event.preventDefault();" ontouchend="stopTeleop()">▲</button>
-                <div></div>
-                <button class="dpad-btn" onmousedown="startTeleop(0, 0.9)" onmouseup="stopTeleop()" onmouseleave="stopTeleopIfActive()" ontouchstart="startTeleop(0, 0.9); event.preventDefault();" ontouchend="stopTeleop()">◀</button>
-                <button class="dpad-btn" onclick="stopTeleop(true)" title="Enviar parada manual imediata">⏹</button>
-                <button class="dpad-btn" onmousedown="startTeleop(0, -0.9)" onmouseup="stopTeleop()" onmouseleave="stopTeleopIfActive()" ontouchstart="startTeleop(0, -0.9); event.preventDefault();" ontouchend="stopTeleop()">▶</button>
-                <div></div>
-                <button class="dpad-btn" onmousedown="startTeleop(-0.25, 0)" onmouseup="stopTeleop()" onmouseleave="stopTeleopIfActive()" ontouchstart="startTeleop(-0.25, 0); event.preventDefault();" ontouchend="stopTeleop()">▼</button>
-                <div></div>
-              </div>
-              <div style="text-align: center; font-size: 0.71rem; color: #94a3b8;">
-                Segure as setas (ou ative <b>⌨️ WASD</b> na barra acima) • Soltar libera o autônomo
-              </div>
-            </div>
+          <div class="seg-tabs">
+            <button class="seg-btn active" id="seg-btn-joy" onclick="switchManualMode('joy')">Joystick</button>
+            <button class="seg-btn" id="seg-btn-dpad" onclick="switchManualMode('dpad')">Direcional</button>
           </div>
-          <div class="ux-resize-y" data-resize-mod="mod-teleop" title="Arraste para ajustar altura (duplo-clique restaura)"></div>
-        </div>
-
-        <!-- Módulo 2: Relés 12V (GPIO RPi) -->
-        <div class="card ux-module" id="mod-relays" data-module="mod-relays" data-size="md">
+          <div id="manual-pane-joy" class="subpane active">
+            <div class="joy-top"><span class="pill pill-off" id="badge-joy-status">Desconectado</span><button class="btn-mini active" id="btn-joy-toggle" onclick="toggleGamepadEnabled()">Ativo</button></div>
+            <div class="joy-select-row">
+              <select class="joy-select" id="joy-select" onchange="onSelectGamepad()"><option value="">Plugue o joystick e aperte um botão...</option></select>
+              <label><input type="checkbox" id="chk-joy-inv-turn"> Inverter giro</label>
+            </div>
+            <div class="joy-body">
+              <canvas id="joy-stick-canvas" class="joy-pad-canvas" width="84" height="84"></canvas>
+              <div class="joy-readout">
+                <div class="joy-kv"><span>Linear</span><strong id="joy-val-v">+0.00 m/s</strong></div>
+                <div class="joy-kv"><span>Angular</span><strong id="joy-val-w">+0.00 rad/s</strong></div>
+                <div class="joy-kv"><span>Perfil</span><strong id="joy-val-mode">NEUTRO</strong></div>
+                <div class="joy-kv"><span>Mux</span><strong id="joy-val-mux">LIBERADO</strong></div>
+              </div>
+            </div>
+            <div class="joy-sliders">
+              <div><label><span>Vel. máx.</span><strong id="lbl-joy-maxv">0.40 m/s</strong></label><input type="range" id="rng-joy-maxv" min="0.15" max="0.75" step="0.05" value="0.40" oninput="onJoySettingsChange()"></div>
+              <div><label><span>Zona morta</span><strong id="lbl-joy-dz">0.12</strong></label><input type="range" id="rng-joy-dz" min="0.05" max="0.30" step="0.01" value="0.12" oninput="onJoySettingsChange()"></div>
+            </div>
+            <p class="joy-legend">Stick move. RT/RB turbo, LT/LB precisão. A inicia, X para, B E-Stop, Y rearma.</p>
+            <div class="joy-warn-box" id="joy-insecure-warn">Gamepad API bloqueada em HTTP (<code id="joy-origin-text"></code>). Libere em <code>chrome://flags/#unsafely-treat-insecure-origin-as-secure</code> adicionando <code id="joy-origin-copy"></code>, ou acesse por <code>http://localhost:8080</code>.</div>
+          </div>
+          <div id="manual-pane-dpad" class="subpane">
+            <div class="dpad-container">
+              <div></div><button class="dpad-btn" onmousedown="startTeleop(0.25, 0)" onmouseup="stopTeleop()" onmouseleave="stopTeleopIfActive()" ontouchstart="startTeleop(0.25, 0); event.preventDefault();" ontouchend="stopTeleop()" aria-label="Frente">▲</button><div></div>
+              <button class="dpad-btn" onmousedown="startTeleop(0, 0.9)" onmouseup="stopTeleop()" onmouseleave="stopTeleopIfActive()" ontouchstart="startTeleop(0, 0.9); event.preventDefault();" ontouchend="stopTeleop()" aria-label="Esquerda">◀</button>
+              <button class="dpad-btn" onclick="stopTeleop(true)" title="Parada manual imediata" aria-label="Parar">■</button>
+              <button class="dpad-btn" onmousedown="startTeleop(0, -0.9)" onmouseup="stopTeleop()" onmouseleave="stopTeleopIfActive()" ontouchstart="startTeleop(0, -0.9); event.preventDefault();" ontouchend="stopTeleop()" aria-label="Direita">▶</button>
+              <div></div><button class="dpad-btn" onmousedown="startTeleop(-0.25, 0)" onmouseup="stopTeleop()" onmouseleave="stopTeleopIfActive()" ontouchstart="startTeleop(-0.25, 0); event.preventDefault();" ontouchend="stopTeleop()" aria-label="Ré">▼</button><div></div>
+            </div>
+            <p class="hint" style="text-align:center">Segure a seta. Ao soltar, o modo autônomo é liberado.</p>
+          </div></div>
+          <div class="ux-resize-y" data-resize-mod="mod-teleop"></div>
+        </section>
+        <section class="card ux-module" id="mod-relays" data-module="mod-relays" data-size="md">
           <div class="card-header">
-            <div class="ux-header-left" onclick="toggleModuleCollapse('mod-relays')" title="Clique para retrair ou expandir">
-              <span class="ux-drag-handle" title="Arraste para mover este painel">⠿</span>
-              <span class="ux-chevron">▾</span>
-              <h2>Relés 12V (GPIO RPi)</h2>
-              <span class="ux-collapsed-summary" id="sum-mod-relays">🌀 ON • 💡 ON</span>
+            <div class="ux-header-left" onclick="toggleModuleCollapse('mod-relays')" title="Recolher ou expandir">
+              <span class="ux-drag-handle"></span><span class="ux-chevron">▾</span>
+              <h2>Relés 12 V</h2><span class="ux-collapsed-summary" id="sum-mod-relays">Ventoinha • LED</span>
             </div>
             <div class="ux-header-right">
-              <button class="ux-icon-btn" id="size-btn-mod-relays" onclick="cycleModuleSize('mod-relays')" title="Ajustar densidade/tamanho (P / M / G)">M</button>
-              <button class="ux-icon-btn" id="spot-btn-mod-relays" onclick="toggleModuleSpotlight('mod-relays')" title="Maximizar painel">⤢</button>
+              <button class="ux-icon-btn" id="size-btn-mod-relays" onclick="cycleModuleSize('mod-relays')">M</button>
+              <button class="ux-icon-btn" id="spot-btn-mod-relays" onclick="toggleModuleSpotlight('mod-relays')" title="Ampliar (Esc fecha)">⤢</button>
             </div>
           </div>
           <div class="ux-module-body" id="body-mod-relays">
-            <div class="relay-actions">
-              <button class="relay-btn relay-on-fan" id="btn-relay-fan" onclick="toggleRelay('fan')">
-                <span class="relay-title">🌀 Ventoinha <small>K1 • GPIO 17</small></span>
-                <span class="relay-badge" id="badge-relay-fan">LIGADA</span>
-              </button>
-              <button class="relay-btn relay-on-led" id="btn-relay-led" onclick="toggleRelay('led')">
-                <span class="relay-title">💡 Fita LED 12V <small>K2 • GPIO 27</small></span>
-                <span class="relay-badge" id="badge-relay-led">LIGADO</span>
-              </button>
-            </div>
-          </div>
-          <div class="ux-resize-y" data-resize-mod="mod-relays" title="Arraste para ajustar altura (duplo-clique restaura)"></div>
-        </div>
-
-        <!-- Módulo 3: Telemetria & Link ESP32 -->
-        <div class="card ux-module" id="mod-telemetry" data-module="mod-telemetry" data-size="md">
-          <div class="card-header">
-            <div class="ux-header-left" onclick="toggleModuleCollapse('mod-telemetry')" title="Clique para retrair ou expandir">
-              <span class="ux-drag-handle" title="Arraste para mover este painel">⠿</span>
-              <span class="ux-chevron">▾</span>
-              <h2>Telemetria &amp; ESP32</h2>
-              <span class="ux-collapsed-summary" id="sum-mod-telemetry">-- V • 0.00 m/s</span>
-            </div>
-            <div class="ux-header-right">
-              <span class="pill pill-off" id="badge-serial">ESP32 OFFLINE</span>
-              <button class="ux-icon-btn" id="size-btn-mod-telemetry" onclick="cycleModuleSize('mod-telemetry')" title="Ajustar densidade/tamanho (P / M / G)">M</button>
-              <button class="ux-icon-btn" id="spot-btn-mod-telemetry" onclick="toggleModuleSpotlight('mod-telemetry')" title="Maximizar painel">⤢</button>
-            </div>
-          </div>
-          <div class="ux-module-body" id="body-mod-telemetry">
-            <div class="kpi-grid">
-              <div class="kpi-tile">
-                <span class="kpi-lbl">Bateria</span>
-                <span class="metric-value" id="val-bat">-- V</span>
-              </div>
-              <div class="kpi-tile">
-                <span class="kpi-lbl">Erros CRC16</span>
-                <span class="metric-value" id="val-crc">0</span>
-              </div>
-              <div class="kpi-tile" style="grid-column: span 2;">
-                <span class="kpi-lbl">Velocidade (Linear | Angular)</span>
-                <span class="metric-value" id="val-vel">0.00 m/s | 0.00 rad/s</span>
-              </div>
-              <div class="kpi-tile" style="grid-column: span 2;">
-                <span class="kpi-lbl">Odometria (X, Y)</span>
-                <span class="metric-value" id="val-odom">X: 0.00 | Y: 0.00 m</span>
-              </div>
-            </div>
-          </div>
-          <div class="ux-resize-y" data-resize-mod="mod-telemetry" title="Arraste para ajustar altura (duplo-clique restaura)"></div>
-        </div>
-
+          <div class="relay-actions">
+            <button class="relay-btn relay-on-fan" id="btn-relay-fan" onclick="toggleRelay('fan')"><span class="relay-title">Ventoinha<small>K1 • GPIO 17</small></span><span class="relay-badge" id="badge-relay-fan">LIGADA</span></button>
+            <button class="relay-btn relay-on-led" id="btn-relay-led" onclick="toggleRelay('led')"><span class="relay-title">Fita LED<small>K2 • GPIO 27</small></span><span class="relay-badge" id="badge-relay-led">LIGADO</span></button>
+          </div></div>
+          <div class="ux-resize-y" data-resize-mod="mod-relays"></div>
+        </section>
       </div>
-
-      <!-- Divisor Ajustável Esquerda <-> Centro -->
-      <div class="col-splitter" id="splitter-left" title="Arraste para ajustar largura da coluna esquerda (duplo-clique restaura)"></div>
-
-      <!-- =================================================================== -->
-      <!-- COLUNA CENTRAL                                                      -->
-      <!-- =================================================================== -->
       <div class="cockpit-col" id="col-center" data-col="center">
-
-        <!-- Módulo 4: Câmera ao Vivo + Medidor de Erro da Linha -->
-        <div class="card ux-module" id="mod-camera" data-module="mod-camera" data-size="md">
+        <section class="card ux-module" id="mod-camera" data-module="mod-camera" data-size="md">
           <div class="card-header">
-            <div class="ux-header-left" onclick="toggleModuleCollapse('mod-camera')" title="Clique para retrair ou expandir">
-              <span class="ux-drag-handle" title="Arraste para mover este painel">⠿</span>
-              <span class="ux-chevron">▾</span>
-              <h2>Câmera &amp; HUD Visão</h2>
-              <span class="ux-collapsed-summary" id="sum-mod-camera">Erro: 0.00</span>
+            <div class="ux-header-left" onclick="toggleModuleCollapse('mod-camera')" title="Recolher ou expandir">
+              <span class="ux-drag-handle"></span><span class="ux-chevron">▾</span>
+              <h2>Câmera</h2><span class="ux-collapsed-summary" id="sum-mod-camera">Erro: 0.00</span>
             </div>
-            <div class="ux-header-right">
-              <span class="pill pill-off" id="badge-cam">AGUARDANDO...</span>
-              <button class="ux-icon-btn" id="size-btn-mod-camera" onclick="cycleModuleSize('mod-camera')" title="Ajustar tamanho do vídeo (P / M / G)">M</button>
-              <button class="ux-icon-btn" id="spot-btn-mod-camera" onclick="toggleModuleSpotlight('mod-camera')" title="Maximizar câmera em tela ampla (Esc para sair)">⤢</button>
+            <div class="ux-header-right"><span class="pill pill-off" id="badge-cam">Aguardando</span>
+              <button class="ux-icon-btn" id="size-btn-mod-camera" onclick="cycleModuleSize('mod-camera')">M</button>
+              <button class="ux-icon-btn" id="spot-btn-mod-camera" onclick="toggleModuleSpotlight('mod-camera')" title="Ampliar (Esc fecha)">⤢</button>
             </div>
           </div>
           <div class="ux-module-body" id="body-mod-camera">
-            <div class="camera-feed" id="camera-box">
-              <img id="cam-stream" src="/api/camera_stream" alt="Stream Câmera AGV"
-                   onerror="this.style.opacity='0.35';">
-            </div>
-            <div class="camera-toolbar">
-              <div style="display: flex; gap: 6px;">
-                <button class="btn-mini active" id="btn-cam-debug" onclick="setCameraMode(false)">HUD Linha</button>
-                <button class="btn-mini" id="btn-cam-raw" onclick="setCameraMode(true)">Câmera Crua</button>
-              </div>
-              <button class="btn-mini" onclick="refreshCameraStream()">↻ Reconectar</button>
-            </div>
-            <div class="line-gauge-container">
-              <div style="display: flex; justify-content: space-between; font-size: 0.73rem; margin-bottom: 4px; color: var(--text-muted);">
-                <span>Esq (-1.0)</span>
-                <span id="line-err-text" style="color: #fff; font-weight: 700; font-variant-numeric: tabular-nums;">Erro: 0.00</span>
-                <span>Dir (+1.0)</span>
-              </div>
-              <div class="line-track">
-                <div class="line-center-mark"></div>
-                <div class="line-cursor" id="line-cursor" style="left: 50%;"></div>
-              </div>
-            </div>
+          <div class="camera-feed" id="camera-box"><img id="cam-stream" src="/api/camera_stream" alt="Câmera do AGV" onerror="this.style.opacity='0.35';"></div>
+          <div class="camera-toolbar">
+            <div class="row-wrap"><button class="btn-mini active" id="btn-cam-debug" onclick="setCameraMode(false)">HUD da linha</button><button class="btn-mini" id="btn-cam-raw" onclick="setCameraMode(true)">Câmera crua</button></div>
+            <button class="btn-mini" onclick="refreshCameraStream()">Reconectar</button>
           </div>
-          <div class="ux-resize-y" data-resize-mod="mod-camera" title="Arraste para ajustar altura da câmera (duplo-clique restaura)"></div>
-        </div>
-
-        <!-- Módulo 5: Sensores Ultrassônicos Frontais (HC-SR04) -->
-        <div class="card ux-module" id="mod-ultrasonics" data-module="mod-ultrasonics" data-size="md">
+          <div class="line-gauge-container">
+            <div class="gauge-labels"><span>Esquerda −1</span><span id="line-err-text">Erro: 0.00</span><span>Direita +1</span></div>
+            <div class="line-track"><div class="line-center-mark"></div><div class="line-cursor" id="line-cursor" style="left: 50%;"></div></div>
+          </div></div>
+          <div class="ux-resize-y" data-resize-mod="mod-camera"></div>
+        </section>
+        <section class="card ux-module" id="mod-ultrasonics" data-module="mod-ultrasonics" data-size="md">
           <div class="card-header">
-            <div class="ux-header-left" onclick="toggleModuleCollapse('mod-ultrasonics')" title="Clique para retrair ou expandir">
-              <span class="ux-drag-handle" title="Arraste para mover este painel">⠿</span>
-              <span class="ux-chevron">▾</span>
-              <h2>Ultrassônicos (HC-SR04)</h2>
-              <span class="ux-collapsed-summary" id="sum-mod-ultrasonics">LIVRE</span>
+            <div class="ux-header-left" onclick="toggleModuleCollapse('mod-ultrasonics')" title="Recolher ou expandir">
+              <span class="ux-drag-handle"></span><span class="ux-chevron">▾</span>
+              <h2>Ultrassônicos</h2><span class="ux-collapsed-summary" id="sum-mod-ultrasonics">Livre</span>
             </div>
-            <div class="ux-header-right">
-              <span class="pill pill-off" id="badge-us">OFFLINE</span>
-              <button class="ux-icon-btn" id="size-btn-mod-ultrasonics" onclick="cycleModuleSize('mod-ultrasonics')" title="Ajustar tamanho do radar (P / M / G)">M</button>
-              <button class="ux-icon-btn" id="spot-btn-mod-ultrasonics" onclick="toggleModuleSpotlight('mod-ultrasonics')" title="Maximizar painel">⤢</button>
+            <div class="ux-header-right"><span class="pill pill-off" id="badge-us">Offline</span>
+              <button class="ux-icon-btn" id="size-btn-mod-ultrasonics" onclick="cycleModuleSize('mod-ultrasonics')">M</button>
+              <button class="ux-icon-btn" id="spot-btn-mod-ultrasonics" onclick="toggleModuleSpotlight('mod-ultrasonics')" title="Ampliar (Esc fecha)">⤢</button>
             </div>
           </div>
           <div class="ux-module-body" id="body-mod-ultrasonics">
-            <div class="sonar-horizontal">
-              <canvas id="ultrasonic-canvas" width="260" height="175"></canvas>
-              <div class="sonar-metrics">
-                <div class="sonar-stat">
-                  <span>Status Obstáculo</span>
-                  <strong id="val-obs">DESOBSTRUÍDO</strong>
-                </div>
-                <div class="sonar-stat">
-                  <span>US1 Frontal Esq. (GPIO 26)</span>
-                  <strong id="val-us-left">LIVRE (&gt;3m)</strong>
-                </div>
-                <div class="sonar-stat">
-                  <span>US2 Frontal Dir. (GPIO 25)</span>
-                  <strong id="val-us-right">LIVRE (&gt;3m)</strong>
-                </div>
-              </div>
+          <div class="sonar-horizontal">
+            <canvas id="ultrasonic-canvas" width="260" height="175"></canvas>
+            <div class="stack">
+              <div class="sonar-stat"><span>Obstáculo</span><strong id="val-obs">DESOBSTRUÍDO</strong></div>
+              <div class="sonar-stat"><span>Frontal esquerdo • GPIO 26</span><strong id="val-us-left">LIVRE (&gt;3m)</strong></div>
+              <div class="sonar-stat"><span>Frontal direito • GPIO 25</span><strong id="val-us-right">LIVRE (&gt;3m)</strong></div>
             </div>
-          </div>
-          <div class="ux-resize-y" data-resize-mod="mod-ultrasonics" title="Arraste para ajustar altura (duplo-clique restaura)"></div>
-        </div>
-
+          </div></div>
+          <div class="ux-resize-y" data-resize-mod="mod-ultrasonics"></div>
+        </section>
       </div>
-
-      <!-- Divisor Ajustável Centro <-> Direita -->
-      <div class="col-splitter" id="splitter-right" title="Arraste para ajustar largura da coluna direita (duplo-clique restaura)"></div>
-
-      <!-- =================================================================== -->
-      <!-- COLUNA DIREITA                                                      -->
-      <!-- =================================================================== -->
       <div class="cockpit-col cockpit-col-right" id="col-right" data-col="right">
-
-        <!-- Módulo 6: Perfis de Movimento & Curva de Aceleração -->
-        <div class="card ux-module" id="mod-profiles" data-module="mod-profiles" data-size="md">
+        <section class="card ux-module" id="mod-telemetry" data-module="mod-telemetry" data-size="md">
           <div class="card-header">
-            <div class="ux-header-left" onclick="toggleModuleCollapse('mod-profiles')" title="Clique para retrair ou expandir">
-              <span class="ux-drag-handle" title="Arraste para mover este painel">⠿</span>
-              <span class="ux-chevron">▾</span>
-              <h2>Perfis &amp; Aceleração</h2>
-              <span class="ux-collapsed-summary" id="sum-mod-profiles">PADRAO • 0.35 m/s</span>
+            <div class="ux-header-left" onclick="toggleModuleCollapse('mod-telemetry')" title="Recolher ou expandir">
+              <span class="ux-drag-handle"></span><span class="ux-chevron">▾</span>
+              <h2>Telemetria</h2><span class="ux-collapsed-summary" id="sum-mod-telemetry">-- V • 0.00 m/s</span>
             </div>
-            <div class="ux-header-right">
-              <span class="pill pill-on" id="badge-motion-profile">PADRAO</span>
-              <button class="ux-icon-btn" id="size-btn-mod-profiles" onclick="cycleModuleSize('mod-profiles')" title="Ajustar tamanho do gráfico (P / M / G)">M</button>
-              <button class="ux-icon-btn" id="spot-btn-mod-profiles" onclick="toggleModuleSpotlight('mod-profiles')" title="Maximizar painel">⤢</button>
+            <div class="ux-header-right"><span class="pill pill-off" id="badge-serial">ESP32 offline</span>
+              <button class="ux-icon-btn" id="size-btn-mod-telemetry" onclick="cycleModuleSize('mod-telemetry')">M</button>
+              <button class="ux-icon-btn" id="spot-btn-mod-telemetry" onclick="toggleModuleSpotlight('mod-telemetry')" title="Ampliar (Esc fecha)">⤢</button>
             </div>
           </div>
-
+          <div class="ux-module-body" id="body-mod-telemetry">
+          <div class="stat-grid">
+            <div class="kpi-tile"><span class="kpi-lbl">Bateria</span><span class="metric-value" id="val-bat">-- V</span></div>
+            <div class="kpi-tile"><span class="kpi-lbl">Erros CRC16</span><span class="metric-value" id="val-crc">0</span></div>
+            <div class="kpi-tile wide"><span class="kpi-lbl">Velocidade (linear | angular)</span><span class="metric-value" id="val-vel">0.00 m/s | 0.00 rad/s</span></div>
+            <div class="kpi-tile wide"><span class="kpi-lbl">Odometria</span><span class="metric-value" id="val-odom">X: 0.00 | Y: 0.00 m</span></div>
+          </div></div>
+          <div class="ux-resize-y" data-resize-mod="mod-telemetry"></div>
+        </section>
+        <section class="card ux-module" id="mod-profiles" data-module="mod-profiles" data-size="md">
+          <div class="card-header">
+            <div class="ux-header-left" onclick="toggleModuleCollapse('mod-profiles')" title="Recolher ou expandir">
+              <span class="ux-drag-handle"></span><span class="ux-chevron">▾</span>
+              <h2>Perfis e aceleração</h2><span class="ux-collapsed-summary" id="sum-mod-profiles">PADRAO • 0.35 m/s</span>
+            </div>
+            <div class="ux-header-right"><span class="pill pill-on" id="badge-motion-profile">PADRAO</span>
+              <button class="ux-icon-btn" id="size-btn-mod-profiles" onclick="cycleModuleSize('mod-profiles')">M</button>
+              <button class="ux-icon-btn" id="spot-btn-mod-profiles" onclick="toggleModuleSpotlight('mod-profiles')" title="Ampliar (Esc fecha)">⤢</button>
+            </div>
+          </div>
           <div class="ux-module-body" id="body-mod-profiles">
-            <div class="profile-grid">
-              <button class="profile-btn" id="prof-SUAVE_CARGA" onclick="selectMotionProfile('SUAVE_CARGA')">
-                🐢 Suave / Carga<small>0.20 m/s • S-Curve • J 0.8</small>
-              </button>
-              <button class="profile-btn active" id="prof-PADRAO" onclick="selectMotionProfile('PADRAO')">
-                ⚙️ Padrão<small>0.35 m/s • S-Curve • J 2.0</small>
-              </button>
-              <button class="profile-btn" id="prof-TURBO" onclick="selectMotionProfile('TURBO')">
-                🚀 Turbo<small>0.55 m/s • Trap. • A 1.0</small>
-              </button>
-              <button class="profile-btn" id="prof-PRECISAO" onclick="selectMotionProfile('PRECISAO')">
-                🎯 Precisão<small>0.14 m/s • S-Curve • J 0.6</small>
-              </button>
-            </div>
-
-            <div class="curve-mode-row">
-              <button class="curve-btn active" id="curve-s_curve" onclick="selectCurveType('s_curve')">〰️ Curva S</button>
-              <button class="curve-btn" id="curve-trapezoidal" onclick="selectCurveType('trapezoidal')">📐 Trapézio</button>
-              <button class="curve-btn" id="curve-direto" onclick="selectCurveType('direto')">⚡ Direto</button>
-            </div>
-
-            <canvas id="profile-curve-preview" width="330" height="78"></canvas>
-
-            <div class="slider-grid">
-              <div class="slider-item">
-                <label><span>Vel. Base:</span><strong id="lbl-base-speed">0.35 m/s</strong></label>
-                <input type="range" id="rng-base-speed" min="0.10" max="0.70" step="0.02" value="0.35" oninput="onProfileSliderInput()">
-              </div>
-              <div class="slider-item">
-                <label><span>Acel. Máx:</span><strong id="lbl-max-accel">0.50 m/s²</strong></label>
-                <input type="range" id="rng-max-accel" min="0.10" max="1.80" step="0.05" value="0.50" oninput="onProfileSliderInput()">
-              </div>
-              <div class="slider-item">
-                <label><span>Frenagem:</span><strong id="lbl-max-decel">0.80 m/s²</strong></label>
-                <input type="range" id="rng-max-decel" min="0.15" max="2.50" step="0.05" value="0.80" oninput="onProfileSliderInput()">
-              </div>
-              <div class="slider-item">
-                <label><span>Jerk Máx:</span><strong id="lbl-max-jerk">2.00 m/s³</strong></label>
-                <input type="range" id="rng-max-jerk" min="0.20" max="8.00" step="0.20" value="2.00" oninput="onProfileSliderInput()">
-              </div>
-            </div>
-
-            <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 2px;">
-              <span style="font-size: 0.72rem; font-family: ui-monospace, monospace; color: var(--text-muted); font-variant-numeric: tabular-nums;" id="val-motion-live">a: 0.00 m/s² | J: 0.00 m/s³</span>
-              <button class="btn-mini active" onclick="applyCustomMotionParams()">✓ Aplicar Ajuste</button>
-            </div>
+          <div class="profile-grid">
+            <button class="profile-btn" id="prof-SUAVE_CARGA" onclick="selectMotionProfile('SUAVE_CARGA')">Suave / Carga<small>0.20 m/s • Curva S</small></button>
+            <button class="profile-btn active" id="prof-PADRAO" onclick="selectMotionProfile('PADRAO')">Padrão<small>0.35 m/s • Curva S</small></button>
+            <button class="profile-btn" id="prof-TURBO" onclick="selectMotionProfile('TURBO')">Turbo<small>0.55 m/s • Trapézio</small></button>
+            <button class="profile-btn" id="prof-PRECISAO" onclick="selectMotionProfile('PRECISAO')">Precisão<small>0.14 m/s • Curva S</small></button>
           </div>
-          <div class="ux-resize-y" data-resize-mod="mod-profiles" title="Arraste para ajustar altura (duplo-clique restaura)"></div>
-        </div>
-
-        <!-- Módulo 7: IMU MPU6050 -->
-        <div class="card ux-module" id="mod-imu" data-module="mod-imu" data-size="md">
+          <div class="curve-mode-row">
+            <button class="curve-btn active" id="curve-s_curve" onclick="selectCurveType('s_curve')">Curva S</button>
+            <button class="curve-btn" id="curve-trapezoidal" onclick="selectCurveType('trapezoidal')">Trapézio</button>
+            <button class="curve-btn" id="curve-direto" onclick="selectCurveType('direto')">Direto</button>
+          </div>
+          <canvas id="profile-curve-preview" width="330" height="90"></canvas>
+          <div class="slider-grid">
+            <div class="slider-item"><label><span>Vel. base</span><strong id="lbl-base-speed">0.35 m/s</strong></label><input type="range" id="rng-base-speed" min="0.1" max="0.7" step="0.02" value="0.35" oninput="onProfileSliderInput()"></div>
+            <div class="slider-item"><label><span>Aceleração</span><strong id="lbl-max-accel">0.50 m/s²</strong></label><input type="range" id="rng-max-accel" min="0.1" max="1.8" step="0.05" value="0.50" oninput="onProfileSliderInput()"></div>
+            <div class="slider-item"><label><span>Frenagem</span><strong id="lbl-max-decel">0.80 m/s²</strong></label><input type="range" id="rng-max-decel" min="0.15" max="2.5" step="0.05" value="0.80" oninput="onProfileSliderInput()"></div>
+            <div class="slider-item"><label><span>Jerk máx.</span><strong id="lbl-max-jerk">2.00 m/s³</strong></label><input type="range" id="rng-max-jerk" min="0.2" max="8.0" step="0.2" value="2.00" oninput="onProfileSliderInput()"></div>
+          </div>
+          <div class="row-between"><span class="mono-muted" id="val-motion-live">a: 0.00 m/s² | J: 0.00 m/s³</span><button class="btn-mini active" onclick="applyCustomMotionParams()">Aplicar</button></div></div>
+          <div class="ux-resize-y" data-resize-mod="mod-profiles"></div>
+        </section>
+        <section class="card ux-module" id="mod-imu" data-module="mod-imu" data-size="md">
           <div class="card-header">
-            <div class="ux-header-left" onclick="toggleModuleCollapse('mod-imu')" title="Clique para retrair ou expandir">
-              <span class="ux-drag-handle" title="Arraste para mover este painel">⠿</span>
-              <span class="ux-chevron">▾</span>
-              <h2>IMU MPU6050</h2>
-              <span class="ux-collapsed-summary" id="sum-mod-imu">0.0°/s</span>
+            <div class="ux-header-left" onclick="toggleModuleCollapse('mod-imu')" title="Recolher ou expandir">
+              <span class="ux-drag-handle"></span><span class="ux-chevron">▾</span>
+              <h2>IMU MPU6050</h2><span class="ux-collapsed-summary" id="sum-mod-imu">0.0°/s</span>
             </div>
-            <div class="ux-header-right">
-              <span class="pill pill-off" id="badge-imu">OFFLINE</span>
-              <button class="ux-icon-btn" id="size-btn-mod-imu" onclick="cycleModuleSize('mod-imu')" title="Ajustar densidade (P / M / G)">M</button>
-              <button class="ux-icon-btn" id="spot-btn-mod-imu" onclick="toggleModuleSpotlight('mod-imu')" title="Maximizar painel">⤢</button>
+            <div class="ux-header-right"><span class="pill pill-off" id="badge-imu">Offline</span>
+              <button class="ux-icon-btn" id="size-btn-mod-imu" onclick="cycleModuleSize('mod-imu')">M</button>
+              <button class="ux-icon-btn" id="spot-btn-mod-imu" onclick="toggleModuleSpotlight('mod-imu')" title="Ampliar (Esc fecha)">⤢</button>
             </div>
           </div>
-          <div class="ux-module-body" id="body-mod-imu">
-            <div class="imu-grid">
-              <div class="imu-cell"><span>Accel X (m/s²)</span><strong id="imu-ax">0.00</strong></div>
-              <div class="imu-cell"><span>Accel Y (m/s²)</span><strong id="imu-ay">0.00</strong></div>
-              <div class="imu-cell"><span>Accel Z (m/s²)</span><strong id="imu-az">0.00</strong></div>
-              <div class="imu-cell"><span>Gyro X (rad/s)</span><strong id="imu-gx">0.000</strong></div>
-              <div class="imu-cell"><span>Gyro Y (rad/s)</span><strong id="imu-gy">0.000</strong></div>
-              <div class="imu-cell"><span>Yaw Rate (°/s)</span><strong id="imu-gz-deg">0.0°/s</strong></div>
-            </div>
-          </div>
-          <div class="ux-resize-y" data-resize-mod="mod-imu" title="Arraste para ajustar altura (duplo-clique restaura)"></div>
-        </div>
-
+          <div class="ux-module-body" id="body-mod-imu"><div class="imu-grid"><div class="imu-cell"><span>Accel X (m/s²)</span><strong id="imu-ax">0.00</strong></div><div class="imu-cell"><span>Accel Y (m/s²)</span><strong id="imu-ay">0.00</strong></div><div class="imu-cell"><span>Accel Z (m/s²)</span><strong id="imu-az">0.00</strong></div><div class="imu-cell"><span>Gyro X (rad/s)</span><strong id="imu-gx">0.000</strong></div><div class="imu-cell"><span>Gyro Y (rad/s)</span><strong id="imu-gy">0.000</strong></div><div class="imu-cell"><span>Guinada (°/s)</span><strong id="imu-gz-deg">0.0°/s</strong></div></div></div>
+          <div class="ux-resize-y" data-resize-mod="mod-imu"></div>
+        </section>
       </div>
-
     </div>
-  </div> <!-- fim #tab-cockpit -->
-
-  <!-- Backdrop do Modo Spotlight & Pilha de Toasts UX -->
+  </div>
   <div id="ux-spotlight-backdrop" onclick="closeAllSpotlights()"></div>
   <div id="ux-toast-stack" aria-live="polite"></div>
 
-  <!-- ABA 4: MOTORES BRUSHLESS REV NEO v1.1 & CONTROLADORES REV SPARK MAX (CAN ID 1 & 2) -->
-  <div id="tab-motors" class="tab-pane">
-
-    <!-- 1. Barra Superior Consolidada do Powertrain -->
-    <div class="motors-powertrain-bar" id="mtr-powertrain-card">
-      <div class="motors-pt-top">
-        <div class="motors-pt-badges">
-          <span class="motors-mode-banner motors-mode-off" id="mtr-driver-mode-badge">🔌 SPARK MAX USB • AGUARDANDO TELEMETRIA</span>
-          <span class="pill pill-neutral" id="mtr-heartbeat-badge">HEARTBEAT: --</span>
-          <span class="pill pill-neutral" id="mtr-gear-badge">NEO v1.1 • Redução 20.0:1 • Roda Ø152.4mm</span>
-        </div>
-        <div class="motors-pt-actions">
-          <button class="btn-mtr-action" id="btn-mtr-id-left" onclick="identifySparkMax('left')" title="Faz piscar o LED de status no controlador SPARK MAX Esquerdo (CAN ID 1)">🔦 Piscar LED Esq (ID 1)</button>
-          <button class="btn-mtr-action" id="btn-mtr-id-right" onclick="identifySparkMax('right')" title="Faz piscar o LED de status no controlador SPARK MAX Direito (CAN ID 2)">🔦 Piscar LED Dir (ID 2)</button>
-          <button class="btn-mtr-action" id="btn-mtr-clear-faults" onclick="clearSparkMaxFaults()" title="Limpa Sticky Faults históricos nos 2 controladores REV SPARK MAX">🧹 Limpar Sticky Faults</button>
+  <div id="tab-motors" class="tab-pane"><div class="page-stack">
+    <section class="panel" id="mtr-powertrain-card">
+      <div class="powertrain-top">
+        <div class="row-wrap"><span class="motors-mode-banner motors-mode-off" id="mtr-driver-mode-badge">SPARK MAX USB • aguardando telemetria</span><span class="pill pill-neutral" id="mtr-heartbeat-badge">HEARTBEAT: --</span><span class="pill pill-neutral" id="mtr-gear-badge">NEO v1.1 • 20:1 • roda Ø152.4 mm</span></div>
+        <div class="row-wrap">
+          <button class="btn-mtr-action" id="btn-mtr-id-left" onclick="identifySparkMax('left')" title="Pisca o LED do SPARK MAX esquerdo (CAN 1)">Identificar esq. (ID 1)</button>
+          <button class="btn-mtr-action" id="btn-mtr-id-right" onclick="identifySparkMax('right')" title="Pisca o LED do SPARK MAX direito (CAN 2)">Identificar dir. (ID 2)</button>
+          <button class="btn-mtr-action" id="btn-mtr-clear-faults" onclick="clearSparkMaxFaults()" title="Limpa sticky faults nos 2 controladores">Limpar sticky faults</button>
         </div>
       </div>
-
       <div class="motors-pt-kpis">
-        <div class="mtr-kpi-box">
-          <span class="mtr-kpi-lbl">Corrente Total Fase</span>
-          <span class="mtr-kpi-val" id="mtr-tot-current">0.00 A</span>
-          <span class="mtr-kpi-sub" id="mtr-tot-current-sub">Esq 0.0A + Dir 0.0A (Máx 80A)</span>
-        </div>
-        <div class="mtr-kpi-box">
-          <span class="mtr-kpi-lbl">Potência Elétrica Total</span>
-          <span class="mtr-kpi-val" id="mtr-tot-power">0.0 W</span>
-          <span class="mtr-kpi-sub" id="mtr-tot-power-sub">Esq 0.0W + Dir 0.0W</span>
-        </div>
-        <div class="mtr-kpi-box">
-          <span class="mtr-kpi-lbl">Energia Acumulada</span>
-          <span class="mtr-kpi-val" id="mtr-tot-energy">0.000 Wh</span>
-          <span class="mtr-kpi-sub" id="mtr-tot-energy-sub">0.0 J consumidos</span>
-        </div>
-        <div class="mtr-kpi-box" id="mtr-tile-vbus">
-          <span class="mtr-kpi-lbl">Tensão Média Barramento</span>
-          <span class="mtr-kpi-val" id="mtr-avg-vbus">12.00 V</span>
-          <span class="mtr-kpi-sub" id="mtr-avg-vbus-sub">Nominal 12V SLA/LiFePO4</span>
-        </div>
-        <div class="mtr-kpi-box" id="mtr-tile-diff-i">
-          <span class="mtr-kpi-lbl">Simetria de Corrente (ΔI)</span>
-          <span class="mtr-kpi-val" id="mtr-diff-current">ΔI: 0.00 A</span>
-          <span class="mtr-kpi-sub" id="mtr-diff-current-sub">Balanceado (&lt; 4.5 A)</span>
-        </div>
-        <div class="mtr-kpi-box" id="mtr-tile-diff-t">
-          <span class="mtr-kpi-lbl">Simetria Térmica (ΔT)</span>
-          <span class="mtr-kpi-val" id="mtr-diff-temp">ΔT: 0.0 °C</span>
-          <span class="mtr-kpi-sub" id="mtr-diff-temp-sub">Uniforme (&lt; 6.0 °C)</span>
-        </div>
+        <div class="mtr-kpi-box"><span class="mtr-kpi-lbl">Corrente total</span><span class="mtr-kpi-val" id="mtr-tot-current">0.00 A</span><span class="mtr-kpi-sub" id="mtr-tot-current-sub">Esq 0.0A + Dir 0.0A (máx 80A)</span></div>
+        <div class="mtr-kpi-box"><span class="mtr-kpi-lbl">Potência total</span><span class="mtr-kpi-val" id="mtr-tot-power">0.0 W</span><span class="mtr-kpi-sub" id="mtr-tot-power-sub">Esq 0.0W + Dir 0.0W</span></div>
+        <div class="mtr-kpi-box"><span class="mtr-kpi-lbl">Energia acumulada</span><span class="mtr-kpi-val" id="mtr-tot-energy">0.000 Wh</span><span class="mtr-kpi-sub" id="mtr-tot-energy-sub">0.0 J consumidos</span></div>
+        <div class="mtr-kpi-box" id="mtr-tile-vbus"><span class="mtr-kpi-lbl">Tensão do barramento</span><span class="mtr-kpi-val" id="mtr-avg-vbus">12.00 V</span><span class="mtr-kpi-sub" id="mtr-avg-vbus-sub">Nominal 12V</span></div>
+        <div class="mtr-kpi-box" id="mtr-tile-diff-i"><span class="mtr-kpi-lbl">Simetria de corrente</span><span class="mtr-kpi-val" id="mtr-diff-current">ΔI: 0.00 A</span><span class="mtr-kpi-sub" id="mtr-diff-current-sub">Balanceado (&lt; 4.5 A)</span></div>
+        <div class="mtr-kpi-box" id="mtr-tile-diff-t"><span class="mtr-kpi-lbl">Simetria térmica</span><span class="mtr-kpi-val" id="mtr-diff-temp">ΔT: 0.0 °C</span><span class="mtr-kpi-sub" id="mtr-diff-temp-sub">Uniforme (&lt; 6.0 °C)</span></div>
       </div>
-    </div>
-
-    <!-- 2. Painéis Gêmeos Lado a Lado (Motor Esquerdo CAN ID 1 | Motor Direito CAN ID 2) -->
+    </section>
     <div class="motors-dual-grid">
-
-      <!-- ==================== MOTOR ESQUERDO — CAN ID 1 ==================== -->
-      <section class="motor-panel" id="mtr-card-left">
+      <section class="panel motor-panel" id="mtr-card-left">
         <div class="motor-panel-hdr">
-          <div class="motor-title-wrap">
-            <span class="motor-id-led offline" id="mtr-l-led-dot" title="Status físico / LED Identify"></span>
-            <h2>🛞 Motor Esquerdo — CAN ID 1</h2>
-          </div>
-          <div class="motor-hdr-pills">
-            <span class="pill pill-off" id="mtr-l-status">OFFLINE</span>
-            <span class="mtr-port-tag" id="mtr-l-port">--</span>
-            <span class="pill pill-neutral" id="mtr-l-fw">FW 24.0.x</span>
-            <span class="pill pill-on" id="mtr-l-idle">BRAKE</span>
-            <span class="pill pill-neutral" id="mtr-l-inv">NORMAL</span>
-          </div>
+          <div class="motor-title-wrap"><span class="motor-id-led offline" id="mtr-l-led-dot"></span><h2>Motor esquerdo • CAN 1</h2></div>
+          <div class="motor-hdr-pills"><span class="pill pill-off" id="mtr-l-status">OFFLINE</span><span class="mtr-port-tag" id="mtr-l-port">--</span><span class="pill pill-neutral" id="mtr-l-fw">FW 24.0.x</span><span class="pill pill-on" id="mtr-l-idle">BRAKE</span><span class="pill pill-neutral" id="mtr-l-inv">NORMAL</span></div>
         </div>
-
-        <!-- Bloco Velocidade & PID Interno (1 kHz) -->
         <div class="motor-section">
-          <div class="motor-sec-hdr">
-            <span>🎯 Velocidade &amp; Malha PID Interna (1 kHz • Slot 0)</span>
-            <span id="mtr-l-rpm-dir" style="color: #38bdf8; font-family: ui-monospace, monospace;">PARADO</span>
-          </div>
-          <div class="motor-metrics-3col">
-            <div class="mtr-cell">
-              <span>RPM Comandado</span>
-              <strong id="mtr-l-target-rpm" style="color: #38bdf8;">0.0 RPM</strong>
-            </div>
-            <div class="mtr-cell">
-              <span>RPM Real (Hall)</span>
-              <strong id="mtr-l-actual-rpm" style="color: #10b981;">0.0 RPM</strong>
-            </div>
-            <div class="mtr-cell">
-              <span>Erro PID (RPM)</span>
-              <strong id="mtr-l-rpm-err">0.0 RPM</strong>
-            </div>
-          </div>
-
-          <div class="mtr-bar-wrap">
-            <div class="mtr-bar-labels">
-              <span>-5676 RPM (Ré)</span>
-              <span>Comparativo Alvo (┃) vs Real (█)</span>
-              <span>+5676 RPM (Frente)</span>
-            </div>
-            <div class="mtr-bidir-track">
-              <div class="mtr-bidir-zero"></div>
-              <div class="mtr-bidir-fill" id="mtr-l-rpm-fill" style="left: 50%; width: 0%;"></div>
-              <div class="mtr-bidir-target" id="mtr-l-rpm-target-mark" style="left: 50%;"></div>
-            </div>
-          </div>
-
-          <div class="motor-metrics-3col">
-            <div class="mtr-cell">
-              <span>Vel. Roda (rad/s | m/s)</span>
-              <strong id="mtr-l-wheel-vel">0.00 rad/s | 0.00 m/s</strong>
-            </div>
-            <div class="mtr-cell">
-              <span>Posição (Rotor | Roda)</span>
-              <strong id="mtr-l-pos">0.0 rot | 0.00 m</strong>
-            </div>
-            <div class="mtr-cell">
-              <span>PID I-Accumulator</span>
-              <strong id="mtr-l-iaccum">0.0000</strong>
-            </div>
-          </div>
+          <div class="motor-sec-hdr"><span>Velocidade e PID (1 kHz)</span><span class="mono-muted" id="mtr-l-rpm-dir">PARADO</span></div>
+          <div class="motor-metrics-3col"><div class="mtr-cell"><span>Comandado</span><strong id="mtr-l-target-rpm">0.0 RPM</strong></div><div class="mtr-cell"><span>Real (Hall)</span><strong id="mtr-l-actual-rpm">0.0 RPM</strong></div><div class="mtr-cell"><span>Erro PID</span><strong id="mtr-l-rpm-err">0.0 RPM</strong></div></div>
+          <div class="mtr-bar-wrap"><div class="mtr-bar-labels"><span>−5676 ré</span><span>alvo ┃ real █</span><span>+5676 frente</span></div>
+            <div class="mtr-bidir-track"><div class="mtr-bidir-zero"></div><div class="mtr-bidir-fill" id="mtr-l-rpm-fill" style="left: 50%; width: 0%;"></div><div class="mtr-bidir-target" id="mtr-l-rpm-target-mark" style="left: 50%;"></div></div></div>
+          <div class="motor-metrics-3col"><div class="mtr-cell"><span>Roda (rad/s | m/s)</span><strong id="mtr-l-wheel-vel">0.00 rad/s | 0.00 m/s</strong></div><div class="mtr-cell"><span>Posição (rotor | roda)</span><strong id="mtr-l-pos">0.0 rot | 0.00 m</strong></div><div class="mtr-cell"><span>PID I-accum</span><strong id="mtr-l-iaccum">0.0000</strong></div></div>
         </div>
-
-        <!-- Bloco Elétrico & Esforço -->
         <div class="motor-section">
-          <div class="motor-sec-hdr">
-            <span>⚡ Etapa de Potência &amp; Esforço Mecânico</span>
-            <span class="pill pill-on" id="mtr-l-current-zone">CARGA LEVE</span>
-          </div>
-
-          <div class="mtr-bar-wrap">
-            <div class="mtr-bar-labels">
-              <span>Corrente de Fase: <strong id="mtr-l-current" style="color: #f8fafc; font-size: 0.78rem;">0.00 A</strong></span>
-              <span>0A • 20A (Nominal) • 32A (Alerta) • 40A (Lim.)</span>
-            </div>
-            <div class="mtr-unidir-track">
-              <div class="mtr-unidir-fill" id="mtr-l-current-bar" style="width: 0%;"></div>
-              <div class="mtr-zone-mark" style="left: 50%;" title="20 A"></div>
-              <div class="mtr-zone-mark" style="left: 80%;" title="32 A"></div>
-            </div>
-          </div>
-
-          <div class="motor-metrics-3col">
-            <div class="mtr-cell">
-              <span>Barramento Vbus</span>
-              <strong id="mtr-l-vbus">12.00 V</strong>
-            </div>
-            <div class="mtr-cell">
-              <span>Tensão Aplicada</span>
-              <strong id="mtr-l-vapp">0.00 V</strong>
-            </div>
-            <div class="mtr-cell">
-              <span>Duty Cycle</span>
-              <strong id="mtr-l-duty">0.0%</strong>
-            </div>
-          </div>
-
-          <div class="mtr-bar-wrap">
-            <div class="mtr-bidir-track" style="height: 8px;">
-              <div class="mtr-bidir-zero"></div>
-              <div class="mtr-bidir-fill" id="mtr-l-duty-fill" style="left: 50%; width: 0%; background: #818cf8;"></div>
-            </div>
-          </div>
-
-          <div class="motor-metrics-2col">
-            <div class="mtr-cell">
-              <span>Potência Instantânea</span>
-              <strong id="mtr-l-power" style="color: #38bdf8;">0.0 W</strong>
-            </div>
-            <div class="mtr-cell">
-              <span>Torque Estimado na Roda (20:1)</span>
-              <strong id="mtr-l-torque" style="color: #c084fc;">0.000 N·m</strong>
-            </div>
-          </div>
+          <div class="motor-sec-hdr"><span>Potência e esforço</span><span class="pill pill-on" id="mtr-l-current-zone">CARGA LEVE</span></div>
+          <div class="mtr-bar-wrap"><div class="mtr-bar-labels"><span>Corrente de fase <strong id="mtr-l-current">0.00 A</strong></span><span>20 A nominal • 32 A alerta • 40 A limite</span></div>
+            <div class="mtr-unidir-track"><div class="mtr-unidir-fill" id="mtr-l-current-bar" style="width: 0%;"></div><div class="mtr-zone-mark" style="left: 50%;"></div><div class="mtr-zone-mark" style="left: 80%;"></div></div></div>
+          <div class="motor-metrics-3col"><div class="mtr-cell"><span>Vbus</span><strong id="mtr-l-vbus">12.00 V</strong></div><div class="mtr-cell"><span>Tensão aplicada</span><strong id="mtr-l-vapp">0.00 V</strong></div><div class="mtr-cell"><span>Duty cycle</span><strong id="mtr-l-duty">0.0%</strong></div></div>
+          <div class="mtr-bidir-track"><div class="mtr-bidir-zero"></div><div class="mtr-bidir-fill" id="mtr-l-duty-fill" style="left: 50%; width: 0%; background: #818cf8;"></div></div>
+          <div class="motor-metrics-2col"><div class="mtr-cell"><span>Potência</span><strong id="mtr-l-power">0.0 W</strong></div><div class="mtr-cell"><span>Torque na roda (20:1)</span><strong id="mtr-l-torque">0.000 N·m</strong></div></div>
         </div>
-
-        <!-- Bloco Térmico REV NEO -->
         <div class="motor-section">
-          <div class="motor-sec-hdr">
-            <span>🌡️ Térmico REV NEO (NTC Interno)</span>
-            <span class="pill pill-on" id="mtr-l-temp-zone">NORMAL (&lt;50°C)</span>
-          </div>
-          <div class="mtr-bar-wrap">
-            <div class="mtr-bar-labels">
-              <span>Temperatura Estator: <strong id="mtr-l-temp" style="color: #f8fafc; font-size: 0.80rem;">28.0 °C</strong></span>
-              <span>&lt;50°C Normal | 50–70°C Atenção | ≥75°C Crítico</span>
-            </div>
-            <div class="mtr-unidir-track">
-              <div class="mtr-unidir-fill" id="mtr-l-temp-bar" style="width: 28%;"></div>
-              <div class="mtr-zone-mark" style="left: 50%;" title="50 °C (Atenção)"></div>
-              <div class="mtr-zone-mark" style="left: 75%;" title="75 °C (Crítico)"></div>
-            </div>
-          </div>
+          <div class="motor-sec-hdr"><span>Temperatura do NEO</span><span class="pill pill-on" id="mtr-l-temp-zone">NORMAL (&lt;50°C)</span></div>
+          <div class="mtr-bar-wrap"><div class="mtr-bar-labels"><span>Estator <strong id="mtr-l-temp">28.0 °C</strong></span><span>50 °C atenção • 75 °C crítico</span></div>
+            <div class="mtr-unidir-track"><div class="mtr-unidir-fill" id="mtr-l-temp-bar" style="width: 28%;"></div><div class="mtr-zone-mark" style="left: 50%;"></div><div class="mtr-zone-mark" style="left: 75%;"></div></div></div>
         </div>
-
-        <!-- Matriz de Diagnóstico de Falhas (Faults & Sticky Faults) -->
         <div class="motor-section">
-          <div class="motor-sec-hdr">
-            <span>🛡️ Matriz de Falhas (Ativas &amp; Sticky)</span>
-            <span id="mtr-l-fault-masks" style="font-family: ui-monospace, monospace; font-size: 0.67rem; color: #64748b;">Faults: 0x0000 | Sticky: 0x0000</span>
-          </div>
-          <div class="mtr-fault-grid">
-            <div class="mtr-fault-chip" id="mtr-l-flt-brownout"><span style="display:inline-flex;align-items:center;gap:5px;"><span class="flt-dot"></span>Brownout</span><span class="flt-state" id="mtr-l-flts-brownout">OK</span></div>
-            <div class="mtr-fault-chip" id="mtr-l-flt-overcurrent"><span style="display:inline-flex;align-items:center;gap:5px;"><span class="flt-dot"></span>Overcurrent</span><span class="flt-state" id="mtr-l-flts-overcurrent">OK</span></div>
-            <div class="mtr-fault-chip" id="mtr-l-flt-stall"><span style="display:inline-flex;align-items:center;gap:5px;"><span class="flt-dot"></span>Stall</span><span class="flt-state" id="mtr-l-flts-stall">OK</span></div>
-            <div class="mtr-fault-chip" id="mtr-l-flt-sensor"><span style="display:inline-flex;align-items:center;gap:5px;"><span class="flt-dot"></span>Sensor (Hall)</span><span class="flt-state" id="mtr-l-flts-sensor">OK</span></div>
-            <div class="mtr-fault-chip" id="mtr-l-flt-motor"><span style="display:inline-flex;align-items:center;gap:5px;"><span class="flt-dot"></span>MotorFault</span><span class="flt-state" id="mtr-l-flts-motor">OK</span></div>
-            <div class="mtr-fault-chip" id="mtr-l-flt-drv"><span style="display:inline-flex;align-items:center;gap:5px;"><span class="flt-dot"></span>DRVFault</span><span class="flt-state" id="mtr-l-flts-drv">OK</span></div>
-            <div class="mtr-fault-chip" id="mtr-l-flt-iwdt"><span style="display:inline-flex;align-items:center;gap:5px;"><span class="flt-dot"></span>IWDTReset</span><span class="flt-state" id="mtr-l-flts-iwdt">OK</span></div>
-            <div class="mtr-fault-chip" id="mtr-l-flt-can"><span style="display:inline-flex;align-items:center;gap:5px;"><span class="flt-dot"></span>CAN / USB</span><span class="flt-state" id="mtr-l-flts-can">OK</span></div>
-          </div>
+          <div class="motor-sec-hdr"><span>Falhas (ativas e sticky)</span><span class="mono-muted" id="mtr-l-fault-masks">Faults: 0x0000 | Sticky: 0x0000</span></div>
+          <div class="mtr-fault-grid"><div class="mtr-fault-chip" id="mtr-l-flt-brownout"><span class="flt-lbl"><span class="flt-dot"></span>Brownout</span><span class="flt-state" id="mtr-l-flts-brownout">OK</span></div><div class="mtr-fault-chip" id="mtr-l-flt-overcurrent"><span class="flt-lbl"><span class="flt-dot"></span>Overcurrent</span><span class="flt-state" id="mtr-l-flts-overcurrent">OK</span></div><div class="mtr-fault-chip" id="mtr-l-flt-stall"><span class="flt-lbl"><span class="flt-dot"></span>Stall</span><span class="flt-state" id="mtr-l-flts-stall">OK</span></div><div class="mtr-fault-chip" id="mtr-l-flt-sensor"><span class="flt-lbl"><span class="flt-dot"></span>Sensor (Hall)</span><span class="flt-state" id="mtr-l-flts-sensor">OK</span></div><div class="mtr-fault-chip" id="mtr-l-flt-motor"><span class="flt-lbl"><span class="flt-dot"></span>MotorFault</span><span class="flt-state" id="mtr-l-flts-motor">OK</span></div><div class="mtr-fault-chip" id="mtr-l-flt-drv"><span class="flt-lbl"><span class="flt-dot"></span>DRVFault</span><span class="flt-state" id="mtr-l-flts-drv">OK</span></div><div class="mtr-fault-chip" id="mtr-l-flt-iwdt"><span class="flt-lbl"><span class="flt-dot"></span>IWDTReset</span><span class="flt-state" id="mtr-l-flts-iwdt">OK</span></div><div class="mtr-fault-chip" id="mtr-l-flt-can"><span class="flt-lbl"><span class="flt-dot"></span>CAN / USB</span><span class="flt-state" id="mtr-l-flts-can">OK</span></div></div>
         </div>
       </section>
-
-      <!-- ==================== MOTOR DIREITO — CAN ID 2 ==================== -->
-      <section class="motor-panel" id="mtr-card-right">
+      <section class="panel motor-panel" id="mtr-card-right">
         <div class="motor-panel-hdr">
-          <div class="motor-title-wrap">
-            <span class="motor-id-led offline" id="mtr-r-led-dot" title="Status físico / LED Identify"></span>
-            <h2>🛞 Motor Direito — CAN ID 2</h2>
-          </div>
-          <div class="motor-hdr-pills">
-            <span class="pill pill-off" id="mtr-r-status">OFFLINE</span>
-            <span class="mtr-port-tag" id="mtr-r-port">--</span>
-            <span class="pill pill-neutral" id="mtr-r-fw">FW 24.0.x</span>
-            <span class="pill pill-on" id="mtr-r-idle">BRAKE</span>
-            <span class="pill pill-neutral" id="mtr-r-inv">NORMAL</span>
-          </div>
+          <div class="motor-title-wrap"><span class="motor-id-led offline" id="mtr-r-led-dot"></span><h2>Motor direito • CAN 2</h2></div>
+          <div class="motor-hdr-pills"><span class="pill pill-off" id="mtr-r-status">OFFLINE</span><span class="mtr-port-tag" id="mtr-r-port">--</span><span class="pill pill-neutral" id="mtr-r-fw">FW 24.0.x</span><span class="pill pill-on" id="mtr-r-idle">BRAKE</span><span class="pill pill-neutral" id="mtr-r-inv">NORMAL</span></div>
         </div>
-
-        <!-- Bloco Velocidade & PID Interno (1 kHz) -->
         <div class="motor-section">
-          <div class="motor-sec-hdr">
-            <span>🎯 Velocidade &amp; Malha PID Interna (1 kHz • Slot 0)</span>
-            <span id="mtr-r-rpm-dir" style="color: #c084fc; font-family: ui-monospace, monospace;">PARADO</span>
-          </div>
-          <div class="motor-metrics-3col">
-            <div class="mtr-cell">
-              <span>RPM Comandado</span>
-              <strong id="mtr-r-target-rpm" style="color: #c084fc;">0.0 RPM</strong>
-            </div>
-            <div class="mtr-cell">
-              <span>RPM Real (Hall)</span>
-              <strong id="mtr-r-actual-rpm" style="color: #facc15;">0.0 RPM</strong>
-            </div>
-            <div class="mtr-cell">
-              <span>Erro PID (RPM)</span>
-              <strong id="mtr-r-rpm-err">0.0 RPM</strong>
-            </div>
-          </div>
-
-          <div class="mtr-bar-wrap">
-            <div class="mtr-bar-labels">
-              <span>-5676 RPM (Ré)</span>
-              <span>Comparativo Alvo (┃) vs Real (█)</span>
-              <span>+5676 RPM (Frente)</span>
-            </div>
-            <div class="mtr-bidir-track">
-              <div class="mtr-bidir-zero"></div>
-              <div class="mtr-bidir-fill" id="mtr-r-rpm-fill" style="left: 50%; width: 0%;"></div>
-              <div class="mtr-bidir-target" id="mtr-r-rpm-target-mark" style="left: 50%;"></div>
-            </div>
-          </div>
-
-          <div class="motor-metrics-3col">
-            <div class="mtr-cell">
-              <span>Vel. Roda (rad/s | m/s)</span>
-              <strong id="mtr-r-wheel-vel">0.00 rad/s | 0.00 m/s</strong>
-            </div>
-            <div class="mtr-cell">
-              <span>Posição (Rotor | Roda)</span>
-              <strong id="mtr-r-pos">0.0 rot | 0.00 m</strong>
-            </div>
-            <div class="mtr-cell">
-              <span>PID I-Accumulator</span>
-              <strong id="mtr-r-iaccum">0.0000</strong>
-            </div>
-          </div>
+          <div class="motor-sec-hdr"><span>Velocidade e PID (1 kHz)</span><span class="mono-muted" id="mtr-r-rpm-dir">PARADO</span></div>
+          <div class="motor-metrics-3col"><div class="mtr-cell"><span>Comandado</span><strong id="mtr-r-target-rpm">0.0 RPM</strong></div><div class="mtr-cell"><span>Real (Hall)</span><strong id="mtr-r-actual-rpm">0.0 RPM</strong></div><div class="mtr-cell"><span>Erro PID</span><strong id="mtr-r-rpm-err">0.0 RPM</strong></div></div>
+          <div class="mtr-bar-wrap"><div class="mtr-bar-labels"><span>−5676 ré</span><span>alvo ┃ real █</span><span>+5676 frente</span></div>
+            <div class="mtr-bidir-track"><div class="mtr-bidir-zero"></div><div class="mtr-bidir-fill" id="mtr-r-rpm-fill" style="left: 50%; width: 0%;"></div><div class="mtr-bidir-target" id="mtr-r-rpm-target-mark" style="left: 50%;"></div></div></div>
+          <div class="motor-metrics-3col"><div class="mtr-cell"><span>Roda (rad/s | m/s)</span><strong id="mtr-r-wheel-vel">0.00 rad/s | 0.00 m/s</strong></div><div class="mtr-cell"><span>Posição (rotor | roda)</span><strong id="mtr-r-pos">0.0 rot | 0.00 m</strong></div><div class="mtr-cell"><span>PID I-accum</span><strong id="mtr-r-iaccum">0.0000</strong></div></div>
         </div>
-
-        <!-- Bloco Elétrico & Esforço -->
         <div class="motor-section">
-          <div class="motor-sec-hdr">
-            <span>⚡ Etapa de Potência &amp; Esforço Mecânico</span>
-            <span class="pill pill-on" id="mtr-r-current-zone">CARGA LEVE</span>
-          </div>
-
-          <div class="mtr-bar-wrap">
-            <div class="mtr-bar-labels">
-              <span>Corrente de Fase: <strong id="mtr-r-current" style="color: #f8fafc; font-size: 0.78rem;">0.00 A</strong></span>
-              <span>0A • 20A (Nominal) • 32A (Alerta) • 40A (Lim.)</span>
-            </div>
-            <div class="mtr-unidir-track">
-              <div class="mtr-unidir-fill" id="mtr-r-current-bar" style="width: 0%;"></div>
-              <div class="mtr-zone-mark" style="left: 50%;" title="20 A"></div>
-              <div class="mtr-zone-mark" style="left: 80%;" title="32 A"></div>
-            </div>
-          </div>
-
-          <div class="motor-metrics-3col">
-            <div class="mtr-cell">
-              <span>Barramento Vbus</span>
-              <strong id="mtr-r-vbus">12.00 V</strong>
-            </div>
-            <div class="mtr-cell">
-              <span>Tensão Aplicada</span>
-              <strong id="mtr-r-vapp">0.00 V</strong>
-            </div>
-            <div class="mtr-cell">
-              <span>Duty Cycle</span>
-              <strong id="mtr-r-duty">0.0%</strong>
-            </div>
-          </div>
-
-          <div class="mtr-bar-wrap">
-            <div class="mtr-bidir-track" style="height: 8px;">
-              <div class="mtr-bidir-zero"></div>
-              <div class="mtr-bidir-fill" id="mtr-r-duty-fill" style="left: 50%; width: 0%; background: #fbbf24;"></div>
-            </div>
-          </div>
-
-          <div class="motor-metrics-2col">
-            <div class="mtr-cell">
-              <span>Potência Instantânea</span>
-              <strong id="mtr-r-power" style="color: #f97316;">0.0 W</strong>
-            </div>
-            <div class="mtr-cell">
-              <span>Torque Estimado na Roda (20:1)</span>
-              <strong id="mtr-r-torque" style="color: #ec4899;">0.000 N·m</strong>
-            </div>
-          </div>
+          <div class="motor-sec-hdr"><span>Potência e esforço</span><span class="pill pill-on" id="mtr-r-current-zone">CARGA LEVE</span></div>
+          <div class="mtr-bar-wrap"><div class="mtr-bar-labels"><span>Corrente de fase <strong id="mtr-r-current">0.00 A</strong></span><span>20 A nominal • 32 A alerta • 40 A limite</span></div>
+            <div class="mtr-unidir-track"><div class="mtr-unidir-fill" id="mtr-r-current-bar" style="width: 0%;"></div><div class="mtr-zone-mark" style="left: 50%;"></div><div class="mtr-zone-mark" style="left: 80%;"></div></div></div>
+          <div class="motor-metrics-3col"><div class="mtr-cell"><span>Vbus</span><strong id="mtr-r-vbus">12.00 V</strong></div><div class="mtr-cell"><span>Tensão aplicada</span><strong id="mtr-r-vapp">0.00 V</strong></div><div class="mtr-cell"><span>Duty cycle</span><strong id="mtr-r-duty">0.0%</strong></div></div>
+          <div class="mtr-bidir-track"><div class="mtr-bidir-zero"></div><div class="mtr-bidir-fill" id="mtr-r-duty-fill" style="left: 50%; width: 0%; background: #818cf8;"></div></div>
+          <div class="motor-metrics-2col"><div class="mtr-cell"><span>Potência</span><strong id="mtr-r-power">0.0 W</strong></div><div class="mtr-cell"><span>Torque na roda (20:1)</span><strong id="mtr-r-torque">0.000 N·m</strong></div></div>
         </div>
-
-        <!-- Bloco Térmico REV NEO -->
         <div class="motor-section">
-          <div class="motor-sec-hdr">
-            <span>🌡️ Térmico REV NEO (NTC Interno)</span>
-            <span class="pill pill-on" id="mtr-r-temp-zone">NORMAL (&lt;50°C)</span>
-          </div>
-          <div class="mtr-bar-wrap">
-            <div class="mtr-bar-labels">
-              <span>Temperatura Estator: <strong id="mtr-r-temp" style="color: #f8fafc; font-size: 0.80rem;">28.0 °C</strong></span>
-              <span>&lt;50°C Normal | 50–70°C Atenção | ≥75°C Crítico</span>
-            </div>
-            <div class="mtr-unidir-track">
-              <div class="mtr-unidir-fill" id="mtr-r-temp-bar" style="width: 28%;"></div>
-              <div class="mtr-zone-mark" style="left: 50%;" title="50 °C (Atenção)"></div>
-              <div class="mtr-zone-mark" style="left: 75%;" title="75 °C (Crítico)"></div>
-            </div>
-          </div>
+          <div class="motor-sec-hdr"><span>Temperatura do NEO</span><span class="pill pill-on" id="mtr-r-temp-zone">NORMAL (&lt;50°C)</span></div>
+          <div class="mtr-bar-wrap"><div class="mtr-bar-labels"><span>Estator <strong id="mtr-r-temp">28.0 °C</strong></span><span>50 °C atenção • 75 °C crítico</span></div>
+            <div class="mtr-unidir-track"><div class="mtr-unidir-fill" id="mtr-r-temp-bar" style="width: 28%;"></div><div class="mtr-zone-mark" style="left: 50%;"></div><div class="mtr-zone-mark" style="left: 75%;"></div></div></div>
         </div>
-
-        <!-- Matriz de Diagnóstico de Falhas (Faults & Sticky Faults) -->
         <div class="motor-section">
-          <div class="motor-sec-hdr">
-            <span>🛡️ Matriz de Falhas (Ativas &amp; Sticky)</span>
-            <span id="mtr-r-fault-masks" style="font-family: ui-monospace, monospace; font-size: 0.67rem; color: #64748b;">Faults: 0x0000 | Sticky: 0x0000</span>
-          </div>
-          <div class="mtr-fault-grid">
-            <div class="mtr-fault-chip" id="mtr-r-flt-brownout"><span style="display:inline-flex;align-items:center;gap:5px;"><span class="flt-dot"></span>Brownout</span><span class="flt-state" id="mtr-r-flts-brownout">OK</span></div>
-            <div class="mtr-fault-chip" id="mtr-r-flt-overcurrent"><span style="display:inline-flex;align-items:center;gap:5px;"><span class="flt-dot"></span>Overcurrent</span><span class="flt-state" id="mtr-r-flts-overcurrent">OK</span></div>
-            <div class="mtr-fault-chip" id="mtr-r-flt-stall"><span style="display:inline-flex;align-items:center;gap:5px;"><span class="flt-dot"></span>Stall</span><span class="flt-state" id="mtr-r-flts-stall">OK</span></div>
-            <div class="mtr-fault-chip" id="mtr-r-flt-sensor"><span style="display:inline-flex;align-items:center;gap:5px;"><span class="flt-dot"></span>Sensor (Hall)</span><span class="flt-state" id="mtr-r-flts-sensor">OK</span></div>
-            <div class="mtr-fault-chip" id="mtr-r-flt-motor"><span style="display:inline-flex;align-items:center;gap:5px;"><span class="flt-dot"></span>MotorFault</span><span class="flt-state" id="mtr-r-flts-motor">OK</span></div>
-            <div class="mtr-fault-chip" id="mtr-r-flt-drv"><span style="display:inline-flex;align-items:center;gap:5px;"><span class="flt-dot"></span>DRVFault</span><span class="flt-state" id="mtr-r-flts-drv">OK</span></div>
-            <div class="mtr-fault-chip" id="mtr-r-flt-iwdt"><span style="display:inline-flex;align-items:center;gap:5px;"><span class="flt-dot"></span>IWDTReset</span><span class="flt-state" id="mtr-r-flts-iwdt">OK</span></div>
-            <div class="mtr-fault-chip" id="mtr-r-flt-can"><span style="display:inline-flex;align-items:center;gap:5px;"><span class="flt-dot"></span>CAN / USB</span><span class="flt-state" id="mtr-r-flts-can">OK</span></div>
-          </div>
+          <div class="motor-sec-hdr"><span>Falhas (ativas e sticky)</span><span class="mono-muted" id="mtr-r-fault-masks">Faults: 0x0000 | Sticky: 0x0000</span></div>
+          <div class="mtr-fault-grid"><div class="mtr-fault-chip" id="mtr-r-flt-brownout"><span class="flt-lbl"><span class="flt-dot"></span>Brownout</span><span class="flt-state" id="mtr-r-flts-brownout">OK</span></div><div class="mtr-fault-chip" id="mtr-r-flt-overcurrent"><span class="flt-lbl"><span class="flt-dot"></span>Overcurrent</span><span class="flt-state" id="mtr-r-flts-overcurrent">OK</span></div><div class="mtr-fault-chip" id="mtr-r-flt-stall"><span class="flt-lbl"><span class="flt-dot"></span>Stall</span><span class="flt-state" id="mtr-r-flts-stall">OK</span></div><div class="mtr-fault-chip" id="mtr-r-flt-sensor"><span class="flt-lbl"><span class="flt-dot"></span>Sensor (Hall)</span><span class="flt-state" id="mtr-r-flts-sensor">OK</span></div><div class="mtr-fault-chip" id="mtr-r-flt-motor"><span class="flt-lbl"><span class="flt-dot"></span>MotorFault</span><span class="flt-state" id="mtr-r-flts-motor">OK</span></div><div class="mtr-fault-chip" id="mtr-r-flt-drv"><span class="flt-lbl"><span class="flt-dot"></span>DRVFault</span><span class="flt-state" id="mtr-r-flts-drv">OK</span></div><div class="mtr-fault-chip" id="mtr-r-flt-iwdt"><span class="flt-lbl"><span class="flt-dot"></span>IWDTReset</span><span class="flt-state" id="mtr-r-flts-iwdt">OK</span></div><div class="mtr-fault-chip" id="mtr-r-flt-can"><span class="flt-lbl"><span class="flt-dot"></span>CAN / USB</span><span class="flt-state" id="mtr-r-flts-can">OK</span></div></div>
         </div>
-      </section>
-
-    </div>
-
-    <!-- 3. Analisador Gráfico Comparativo Dual-Motor -->
-    <div class="motors-chart-card">
+      </section></div>
+    <section class="panel">
       <div class="motors-chart-toolbar">
-        <div class="motors-chart-modes">
-          <button class="btn-mtr-mode active" id="mtr-plot-mode-rpm" onclick="setMotorsPlotMode('rpm')">🎯 Velocidade: RPM Alvo vs Real (Esq &amp; Dir)</button>
-          <button class="btn-mtr-mode" id="mtr-plot-mode-elec" onclick="setMotorsPlotMode('elec')">⚡ Corrente (A) &amp; Potência (W) (Esq vs Dir)</button>
-          <button class="btn-mtr-mode" id="mtr-plot-mode-therm" onclick="setMotorsPlotMode('therm')">🌡️ Temperatura (°C) &amp; Tensão Vbus (V)</button>
-          <button class="btn-mtr-mode" id="mtr-plot-mode-duty" onclick="setMotorsPlotMode('duty')">🎛️ Duty Cycle (%) &amp; I-Accum PID</button>
-        </div>
-        <div class="toolbar-group">
-          <span class="toolbar-label">Janela:</span>
-          <button class="btn-mini" id="mtr-win-15" onclick="setMotorsPlotWindow(15)">15s</button>
-          <button class="btn-mini active" id="mtr-win-30" onclick="setMotorsPlotWindow(30)">30s</button>
-          <button class="btn-mini" id="mtr-win-60" onclick="setMotorsPlotWindow(60)">60s</button>
-          <button class="btn-mini" id="btn-mtr-plot-pause" onclick="toggleMotorsPlotPause()">⏸ Pausar</button>
-          <button class="btn-mini" onclick="exportMotorsCSV()">⬇ Exportar CSV Motores</button>
-        </div>
+        <div class="motors-chart-modes"><button class="btn-mtr-mode active" id="mtr-plot-mode-rpm" onclick="setMotorsPlotMode('rpm')">Velocidade</button><button class="btn-mtr-mode" id="mtr-plot-mode-elec" onclick="setMotorsPlotMode('elec')">Corrente e potência</button><button class="btn-mtr-mode" id="mtr-plot-mode-therm" onclick="setMotorsPlotMode('therm')">Temperatura e Vbus</button><button class="btn-mtr-mode" id="mtr-plot-mode-duty" onclick="setMotorsPlotMode('duty')">Duty e I-accum</button></div>
+        <div class="toolbar-group"><span class="toolbar-label">Janela</span>
+          <button class="btn-mini" id="mtr-win-15" onclick="setMotorsPlotWindow(15)">15s</button><button class="btn-mini active" id="mtr-win-30" onclick="setMotorsPlotWindow(30)">30s</button><button class="btn-mini" id="mtr-win-60" onclick="setMotorsPlotWindow(60)">60s</button>
+          <button class="btn-mini" id="btn-mtr-plot-pause" onclick="toggleMotorsPlotPause()">⏸ Pausar</button><button class="btn-mini" onclick="exportMotorsCSV()">Exportar CSV</button></div>
       </div>
+      <div class="motors-chart-legend" style="margin:12px 0"><div class="mtr-legend-items" id="mtr-plot-legend"></div><div class="scope-readout" id="mtr-plot-readout">Passe o mouse no gráfico para inspecionar</div></div>
+      <div class="motors-canvas-wrap"><canvas id="motors-dual-canvas"></canvas></div>
+    </section>
+  </div></div>
 
-      <div class="motors-chart-legend">
-        <div class="mtr-legend-items" id="mtr-plot-legend"></div>
-        <div class="scope-readout" id="mtr-plot-readout">Passe o mouse no gráfico para inspecionar</div>
-      </div>
-
-      <div class="motors-canvas-wrap">
-        <canvas id="motors-dual-canvas"></canvas>
-      </div>
-    </div>
-
-  </div> <!-- fim #tab-motors -->
-
-  <!-- ABA 2: OSCILOSCÓPIO & TELEMETRIA POR NODE -->
   <div id="tab-scope" class="tab-pane">
-
-    <div class="scope-toolbar">
+    <div class="panel scope-toolbar">
       <div class="scope-toolbar-row">
-        <div class="toolbar-group">
-          <span class="toolbar-label">Modo:</span>
-          <button class="btn-mini active" id="btn-mode-1" onclick="setScopeMode(1)">1 Escopo (Unificado)</button>
-          <button class="btn-mini" id="btn-mode-2" onclick="setScopeMode(2)">2 Escopos (A + B)</button>
-        </div>
-
-        <div class="toolbar-group" id="target-scope-group" style="display: none;">
-          <span class="toolbar-label">Alvo:</span>
-          <button class="btn-mini active" id="btn-target-a" onclick="setActiveTargetScope('A')">Escopo A</button>
-          <button class="btn-mini" id="btn-target-b" onclick="setActiveTargetScope('B')">Escopo B</button>
-        </div>
-
-        <div class="toolbar-group">
-          <span class="toolbar-label">Janela:</span>
-          <button class="btn-mini" id="btn-win-15" onclick="setScopeWindow(15)">15s</button>
-          <button class="btn-mini active" id="btn-win-30" onclick="setScopeWindow(30)">30s</button>
-          <button class="btn-mini" id="btn-win-60" onclick="setScopeWindow(60)">60s</button>
-          <button class="btn-mini" id="btn-win-120" onclick="setScopeWindow(120)">120s</button>
-        </div>
-
-        <div class="toolbar-group">
-          <button class="btn-mini" id="btn-scope-pause" onclick="toggleScopePause()">⏸ Pausar</button>
-          <button class="btn-mini" onclick="clearScopeHistory()">🗑 Limpar</button>
-          <button class="btn-mini" onclick="exportScopeCSV()">⬇ Exportar CSV</button>
-        </div>
+        <div class="toolbar-group"><span class="toolbar-label">Modo</span><button class="btn-mini active" id="btn-mode-1" onclick="setScopeMode(1)">1 escopo</button><button class="btn-mini" id="btn-mode-2" onclick="setScopeMode(2)">2 escopos</button></div>
+        <div class="toolbar-group" id="target-scope-group" style="display: none;"><span class="toolbar-label">Alvo</span><button class="btn-mini active" id="btn-target-a" onclick="setActiveTargetScope('A')">Escopo A</button><button class="btn-mini" id="btn-target-b" onclick="setActiveTargetScope('B')">Escopo B</button></div>
+        <div class="toolbar-group"><span class="toolbar-label">Janela</span><button class="btn-mini" id="btn-win-15" onclick="setScopeWindow(15)">15s</button><button class="btn-mini active" id="btn-win-30" onclick="setScopeWindow(30)">30s</button><button class="btn-mini" id="btn-win-60" onclick="setScopeWindow(60)">60s</button><button class="btn-mini" id="btn-win-120" onclick="setScopeWindow(120)">120s</button></div>
+        <div class="toolbar-group"><button class="btn-mini" id="btn-scope-pause" onclick="toggleScopePause()">⏸ Pausar</button><button class="btn-mini" onclick="clearScopeHistory()">Limpar</button><button class="btn-mini" onclick="exportScopeCSV()">Exportar CSV</button></div>
       </div>
-
-      <div class="scope-toolbar-row">
-        <div class="toolbar-group">
-          <span class="toolbar-label">Presets:</span>
-          <button class="btn-preset active" id="preset-motor_vel" onclick="applyPreset('motor_vel')">⚡ Motor: Vel. Comandada vs Real</button>
-          <button class="btn-preset" id="preset-sparkmax_brushless" onclick="applyPreset('sparkmax_brushless')">⚡ SPARK MAX Brushless</button>
-          <button class="btn-preset" id="preset-accel_curve" onclick="applyPreset('accel_curve')">📈 Curva de Aceleração</button>
-          <button class="btn-preset" id="preset-wheels" onclick="applyPreset('wheels')">🛞 Rodas Esq/Dir (rad/s)</button>
-          <button class="btn-preset" id="preset-pid_line" onclick="applyPreset('pid_line')">🎯 Malha PID Linha</button>
-          <button class="btn-preset" id="preset-ultrasonics" onclick="applyPreset('ultrasonics')">📡 Ultrassônicos (m)</button>
-          <button class="btn-preset" id="preset-imu" onclick="applyPreset('imu')">🧭 IMU MPU6050</button>
-          <button class="btn-preset" id="preset-power_relays" onclick="applyPreset('power_relays')">🔌 Energia &amp; Relés</button>
-        </div>
-      </div>
+      <div class="toolbar-group"><span class="toolbar-label">Atalhos</span><button class="btn-preset active" id="preset-motor_vel" onclick="applyPreset('motor_vel')">Motor: comandada vs real</button><button class="btn-preset" id="preset-sparkmax_brushless" onclick="applyPreset('sparkmax_brushless')">SPARK MAX</button><button class="btn-preset" id="preset-accel_curve" onclick="applyPreset('accel_curve')">Curva de aceleração</button><button class="btn-preset" id="preset-wheels" onclick="applyPreset('wheels')">Rodas (rad/s)</button><button class="btn-preset" id="preset-pid_line" onclick="applyPreset('pid_line')">PID da linha</button><button class="btn-preset" id="preset-ultrasonics" onclick="applyPreset('ultrasonics')">Ultrassônicos</button><button class="btn-preset" id="preset-imu" onclick="applyPreset('imu')">IMU</button><button class="btn-preset" id="preset-power_relays" onclick="applyPreset('power_relays')">Energia e relés</button></div>
     </div>
-
-    <div class="scopes-container" id="scopes-container">
-      <div class="scope-card" id="scope-card-a">
-        <div class="scope-header">
-          <div class="scope-title-group">
-            <h3>Escopo A — Evolução Temporal</h3>
-            <span class="pill pill-on" id="scope-rate-pill">LIVE</span>
-          </div>
-          <div class="scope-readout" id="scope-readout-a">Passe o mouse no gráfico para inspecionar</div>
-        </div>
+    <div class="scopes-container" id="scopes-container"><div class="panel" id="scope-card-a">
+        <div class="scope-header"><div class="scope-title-group"><h3>Escopo A</h3><span class="pill pill-on" id="scope-rate-pill">LIVE</span></div><div class="scope-readout" id="scope-readout-a">Passe o mouse no gráfico para inspecionar</div></div>
         <div class="scope-chips" id="scope-chips-a"></div>
-        <div class="scope-canvas-wrap">
-          <canvas id="scope-canvas-a"></canvas>
-        </div>
-      </div>
-
-      <div class="scope-card" id="scope-card-b" style="display: none;">
-        <div class="scope-header">
-          <div class="scope-title-group">
-            <h3>Escopo B — Evolução Temporal</h3>
-          </div>
-          <div class="scope-readout" id="scope-readout-b">Passe o mouse no gráfico para inspecionar</div>
-        </div>
+        <div class="scope-canvas-wrap"><canvas id="scope-canvas-a"></canvas></div></div><div class="panel" id="scope-card-b" style="display: none;">
+        <div class="scope-header"><div class="scope-title-group"><h3>Escopo B</h3></div><div class="scope-readout" id="scope-readout-b">Passe o mouse no gráfico para inspecionar</div></div>
         <div class="scope-chips" id="scope-chips-b"></div>
-        <div class="scope-canvas-wrap">
-          <canvas id="scope-canvas-b"></canvas>
-        </div>
-      </div>
+        <div class="scope-canvas-wrap"><canvas id="scope-canvas-b"></canvas></div></div></div>
+    <div class="panel metrics-card">
+      <div class="card-header"><h2>Estatísticas da janela ativa</h2><span class="pill pill-on" id="scope-samples-pill">0 amostras</span></div>
+      <table class="metrics-table"><thead><tr><th>Escopo</th><th>Sinal</th><th>Node ROS 2</th><th>Tópico</th><th>Atual</th><th>Mín.</th><th>Máx.</th><th>Média</th></tr></thead>
+      <tbody id="scope-metrics-body"><tr><td colspan="8" style="text-align: center; color: var(--muted);">Nenhum sinal selecionado.</td></tr></tbody></table>
     </div>
-
-    <div class="metrics-card">
-      <div class="card-header" style="margin-bottom: 8px;">
-        <h2>Estatísticas da Janela Ativa</h2>
-        <span class="pill pill-on" id="scope-samples-pill">0 AMOSTRAS</span>
-      </div>
-      <table class="metrics-table">
-        <thead>
-          <tr>
-            <th>Escopo</th>
-            <th>Sinal</th>
-            <th>Node ROS 2</th>
-            <th>Tópico</th>
-            <th>Atual</th>
-            <th>Mínimo</th>
-            <th>Máximo</th>
-            <th>Média</th>
-          </tr>
-        </thead>
-        <tbody id="scope-metrics-body">
-          <tr><td colspan="8" style="text-align: center; color: #64748b;">Nenhum sinal selecionado.</td></tr>
-        </tbody>
-      </table>
-    </div>
-
-    <div class="card-header" style="margin-bottom: 12px;">
-      <h2>Catálogo de Telemetria por Node ROS 2 (Clique em A ou B para plotar)</h2>
-    </div>
+    <div class="card-header"><h2>Sinais por node ROS 2 <span class="hint">(clique em A ou B para plotar)</span></h2></div>
     <div class="node-catalog-grid" id="node-catalog-grid"></div>
+  </div>
 
-  </div> <!-- fim #tab-scope -->
-
-  <!-- ABA 3: AGVLOG (CONSOLE RIOLOG AO VIVO VIA /rosout) -->
   <div id="tab-agvlog" class="tab-pane">
     <div class="agvlog-toolbar">
-      <div class="toolbar-group">
-        <span class="toolbar-label">Nível:</span>
-        <button class="btn-mini active" id="log-lvl-0" onclick="setLogMinLevel(0)">Todos</button>
-        <button class="btn-mini" id="log-lvl-30" onclick="setLogMinLevel(30)">WARN+</button>
-        <button class="btn-mini" id="log-lvl-40" onclick="setLogMinLevel(40)">ERROR</button>
-        <select class="agvlog-select" id="agvlog-node-filter" onchange="renderAgvLogs()">
-          <option value="">Todos os Nós</option>
-        </select>
-        <input class="agvlog-input" id="agvlog-search" type="text" placeholder="Buscar no log..." oninput="renderAgvLogs()">
-      </div>
-      <div class="toolbar-group">
-        <button class="btn-mini" id="btn-log-pause" onclick="toggleLogPause()">⏸ Pausar Scroll</button>
-        <button class="btn-mini" onclick="clearAgvLogs()">🗑 Limpar</button>
-        <button class="btn-mini" onclick="downloadAgvLogs()">⬇ Baixar .log</button>
-      </div>
+      <div class="toolbar-group"><span class="toolbar-label">Nível</span>
+        <button class="btn-mini active" id="log-lvl-0" onclick="setLogMinLevel(0)">Todos</button><button class="btn-mini" id="log-lvl-30" onclick="setLogMinLevel(30)">Warn+</button><button class="btn-mini" id="log-lvl-40" onclick="setLogMinLevel(40)">Error</button>
+        <select class="agvlog-select" id="agvlog-node-filter" onchange="renderAgvLogs()"><option value="">Todos os nós</option></select>
+        <input class="agvlog-input" id="agvlog-search" type="search" placeholder="Buscar no log" oninput="renderAgvLogs()"></div>
+      <div class="toolbar-group"><button class="btn-mini" id="btn-log-pause" onclick="toggleLogPause()">⏸ Pausar rolagem</button><button class="btn-mini" onclick="clearAgvLogs()">Limpar</button><button class="btn-mini" onclick="downloadAgvLogs()">Baixar .log</button></div>
     </div>
-    <div class="agvlog-terminal" id="agvlog-terminal">
-      <div style="color: #64748b; padding: 8px;">Aguardando eventos /rosout do robô...</div>
-    </div>
-  </div> <!-- fim #tab-agvlog -->
-
+    <div class="agvlog-terminal" id="agvlog-terminal"><div style="color: var(--muted); padding: 8px;">Aguardando eventos /rosout do robô...</div></div>
+  </div>
+  </main>
+</div>
   <script>
     let teleopTimer = null;
     let camPreferRaw = false;
@@ -2002,7 +756,7 @@
         const rttMs = Math.max(1, Math.round(performance.now() - tReqStart));
         const data = await res.json();
 
-        document.getElementById('conn-badge').innerHTML = '● WI-FI ONLINE';
+        document.getElementById('conn-badge').innerHTML = '● Wi-Fi online';
         document.getElementById('conn-badge').style.color = 'var(--color-run)';
         const pingPill = document.getElementById('ux-ping-pill');
         if (pingPill) {
@@ -2021,22 +775,22 @@
 
         if (state === 'HARDWARE_ESTOP_ACTIVE') {
           banner.className = 'state-estop';
-          banner.innerHTML = '🚨 EMERGÊNCIA ATIVA — POTÊNCIA CORTADA';
+          banner.innerHTML = 'Emergência ativa. Potência cortada.';
         } else if (state === 'RECOVERY_PENDING' || state === 'ESTOP_CLEARED_PENDING_RESET') {
           banner.className = 'state-recovery';
-          banner.innerHTML = '🟠 CIRCUITO SEGURO — CLIQUE EM REARMAR (RESET)';
+          banner.innerHTML = 'Circuito seguro. Clique em Rearmar para liberar.';
         } else if (state === 'REMOTE_STOP_REQUESTED') {
           banner.className = 'state-req-stop';
-          banner.innerHTML = '🟡 PARADA REMOTA SOLICITADA — DESACELERANDO';
+          banner.innerHTML = 'Parada solicitada. Desacelerando...';
         } else if (state === 'STOP_CONFIRMED') {
           banner.className = 'state-conf-stop';
-          banner.innerHTML = '🔵 PARADA CONFIRMADA — ROBÔ IMOBILIZADO';
+          banner.innerHTML = 'Parada confirmada. Robô imobilizado.';
         } else if (state === 'EM_MOVIMENTO') {
           banner.className = 'state-run';
-          banner.innerHTML = '🟢 AGV EM MOVIMENTO — SEGUINDO LINHA';
+          banner.innerHTML = 'Em movimento. Seguindo a linha.';
         } else {
           banner.className = 'state-idle';
-          banner.innerHTML = '🔵 AGV EM STANDBY (IDLE)';
+          banner.innerHTML = 'Em espera. Pronto para iniciar.';
         }
 
         // Métricas ESP32 & Odometria
@@ -2131,7 +885,7 @@
         }
 
       } catch (err) {
-        document.getElementById('conn-badge').innerHTML = '● DESCONECTADO';
+        document.getElementById('conn-badge').innerHTML = '● Desconectado';
         document.getElementById('conn-badge').style.color = 'var(--color-danger)';
         const pingPill = document.getElementById('ux-ping-pill');
         if (pingPill) { pingPill.innerText = 'OFF'; pingPill.className = 'pill pill-off'; }
@@ -4099,7 +2853,7 @@
       if (btnStart) {
         const running = (state === 'EM_MOVIMENTO');
         btnStart.classList.toggle('btn-running-active', running);
-        btnStart.innerText = running ? '● RODANDO' : '▶ INICIAR';
+        btnStart.innerText = running ? '● Rodando' : '▶ Iniciar';
       }
       if (btnReset) {
         const needsReset = (state === 'RECOVERY_PENDING' || state === 'ESTOP_CLEARED_PENDING_RESET');

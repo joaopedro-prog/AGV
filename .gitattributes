@@ -1,0 +1,9 @@
+# Garante que scripts Linux/Docker mantenham terminação de linha LF mesmo no Windows
+*.sh text eol=lf
+dockerfile text eol=lf
+Dockerfile.* text eol=lf
+*.rules text eol=lf
+
+# Scripts Windows mantêm CRLF
+*.bat text eol=crlf
+*.ps1 text eol=crlf

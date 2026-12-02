@@ -137,6 +137,8 @@
     .camera-feed { width: 100%; aspect-ratio: 4/3; max-height: 560px; background: #06080b; border-radius: 12px; overflow: hidden; display: flex; align-items: center; justify-content: center; }
     .camera-feed img { width: 100%; height: 100%; object-fit: contain; }
     .camera-toolbar { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+    .line-mode-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+    .line-mode-bar .seg { background: var(--panel-2); border: 1px solid var(--line); }
     .line-gauge-container { gap: 8px; } .gauge-labels { display: flex; justify-content: space-between; font-size: .8rem; color: var(--muted); } #line-err-text { color: var(--text); font-weight: 700; font-family: var(--mono); }
     .line-track { height: 12px; border-radius: 8px; background: #0e131a; position: relative; overflow: hidden; }
     .line-center-mark { position: absolute; left: 50%; top: 0; bottom: 0; width: 2px; background: #facc15; }
@@ -351,6 +353,13 @@
           <div class="camera-toolbar">
             <div class="row-wrap"><button class="btn-mini active" id="btn-cam-debug" onclick="setCameraMode(false)">HUD da linha</button><button class="btn-mini" id="btn-cam-raw" onclick="setCameraMode(true)">Câmera crua</button></div>
             <button class="btn-mini" onclick="refreshCameraStream()">Reconectar</button>
+          </div>
+          <div class="line-mode-bar">
+            <span class="mono-muted">Modo de linha:</span>
+            <div class="seg" role="group" aria-label="Seleção de modo de linha">
+              <button class="seg-btn active" id="btn-line-white" onclick="setLineMode('white_line')">Linha Branca (Padrão)</button>
+              <button class="seg-btn" id="btn-line-black" onclick="setLineMode('dark_line')">Linha Preta</button>
+            </div>
           </div>
           <div class="line-gauge-container">
             <div class="gauge-labels"><span>Esquerda −1</span><span id="line-err-text">Erro: 0.00</span><span>Direita +1</span></div>
@@ -645,6 +654,46 @@
       refreshCameraStream();
     }
 
+    let currentLineMode = 'white_line';
+    let lastLineModeTouchAt = 0;
+
+    function renderLineModeButtons(mode) {
+      const normalized = (mode === 'dark_line' || mode === 'hsv') ? mode : 'white_line';
+      currentLineMode = normalized;
+      const btnWhite = document.getElementById('btn-line-white');
+      const btnBlack = document.getElementById('btn-line-black');
+      if (btnWhite) btnWhite.classList.toggle('active', normalized === 'white_line');
+      if (btnBlack) btnBlack.classList.toggle('active', normalized === 'dark_line');
+    }
+
+    async function setLineMode(mode) {
+      const target = (mode === 'dark_line') ? 'dark_line' : 'white_line';
+      lastLineModeTouchAt = Date.now();
+      renderLineModeButtons(target);
+      try {
+        const res = await fetch('/api/command', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'line_mode', mode: target })
+        });
+        const out = await res.json();
+        if (res.ok && out.status === 'ok') {
+          if (typeof showToast === 'function') {
+            showToast(out.message || (target === 'dark_line' ? 'Modo: Linha Preta' : 'Modo: Linha Branca (Padrão)'), 'ok');
+          }
+        } else {
+          if (typeof showToast === 'function') {
+            showToast(out.message || 'Falha ao alterar modo de linha', 'danger');
+          }
+        }
+      } catch (e) {
+        if (typeof showToast === 'function') {
+          showToast('Sem resposta do servidor AGV', 'danger');
+        }
+        console.error(e);
+      }
+    }
+
     function refreshCameraStream() {
       const img = document.getElementById('cam-stream');
       img.style.opacity = '1.0';
@@ -872,6 +921,11 @@
           if (typeof data.fan_on === 'boolean') relayState.fan = data.fan_on;
           if (typeof data.led_on === 'boolean') relayState.led = data.led_on;
           renderRelayButtons();
+        }
+
+        // Modo de detecção de linha (Linha Branca vs Linha Preta)
+        if (Date.now() - lastLineModeTouchAt > 1200) {
+          renderLineModeButtons(data.line_mode || 'white_line');
         }
 
         // Alimenta Driver Station Bar, UX Affordance, SPARK MAX Tab, Osciloscópio & Catálogo por Node
@@ -2877,7 +2931,8 @@
       const sumCam = document.getElementById('sum-mod-camera');
       if (sumCam) {
         const errTxt = data.line_visible ? (data.line_error || 0).toFixed(2) : 'PERDIDA';
-        sumCam.innerText = `Erro: ${errTxt}`;
+        const modeTag = (data.line_mode === 'dark_line') ? 'Preta' : (data.line_mode === 'hsv' ? 'HSV' : 'Branca');
+        sumCam.innerText = `${modeTag} • Erro: ${errTxt}`;
         sumCam.style.color = data.line_visible ? '#38bdf8' : '#f87171';
       }
       const sumUs = document.getElementById('sum-mod-ultrasonics');

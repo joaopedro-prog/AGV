@@ -3,26 +3,38 @@
     [string]$PreferredUser = "",
     [int]$TimeoutMs = 900,
     [switch]$Json,
-    [switch]$Quiet
+    [switch]$Quiet,
+    [switch]$SaveTarget
 )
 
 $ErrorActionPreference = "Stop"
-$envFile = Join-Path $PSScriptRoot "rpi_target.env"
+$envFile     = Join-Path $PSScriptRoot "rpi_target.env"
+$defaultHost = "192.168.0.100"
+$defaultUser = "agv"
 
 $savedHost = ""
-$savedUser = "agv"
+$savedUser = $defaultUser
 if (Test-Path $envFile) {
     Get-Content $envFile | ForEach-Object {
-        if ($_ -match '^([^#=]+)=(.*)$') {
+        $line = $_.TrimStart([char]0xFEFF)
+        if ($line -match '^([^#=]+)=(.*)$') {
             $k = $matches[1].Trim()
             $v = $matches[2].Trim()
-            if ($k -eq 'RPI_HOST') { $savedHost = $v }
+            if ($k -eq 'RPI_HOST' -and $v) { $savedHost = $v }
             if ($k -eq 'RPI_USER' -and $v) { $savedUser = $v }
         }
     }
 }
 
+# Suporta formato user@host em PreferredHost caso informado
+if ($PreferredHost -and $PreferredHost.Contains('@')) {
+    $parts = $PreferredHost.Split('@', 2)
+    if ($parts[0].Trim() -and -not $PreferredUser) { $PreferredUser = $parts[0].Trim() }
+    $PreferredHost = $parts[1].Trim()
+}
+
 $targetUser = if ($PreferredUser) { $PreferredUser } else { $savedUser }
+$fallbackHost = if ($savedHost) { $savedHost } else { $defaultHost }
 
 function Test-TcpPortFast([string]$TargetHost, [int]$Port = 22, [int]$WaitMs = 450) {
     $tcp = $null
@@ -45,7 +57,8 @@ function Save-DiscoveredTarget([string]$FoundHost, [string]$FoundUser) {
         "RPI_USER=$FoundUser"
         "RPI_DIR=/home/$FoundUser/AGV"
     )
-    Set-Content -Path $envFile -Value ($lines -join "`r`n") -Encoding UTF8
+    $content = ($lines -join "`n") + "`n"
+    [System.IO.File]::WriteAllText($envFile, $content, [System.Text.UTF8Encoding]::new($false))
 }
 
 function Find-ViaUdpBeacon([int]$WaitMs) {
@@ -76,9 +89,9 @@ function Find-ViaUdpBeacon([int]$WaitMs) {
         }
     } catch {}
 
-    # Também tenta unicast direto no IP salvo caso broadcast seja filtrado
-    if ($PreferredHost) { [void]$broadcastTargets.Add($PreferredHost) }
-    if ($savedHost)     { [void]$broadcastTargets.Add($savedHost) }
+    # Tambem tenta unicast direto no IP salvo / padrao caso broadcast seja filtrado
+    if ($savedHost)    { [void]$broadcastTargets.Add($savedHost) }
+    if ($defaultHost)  { [void]$broadcastTargets.Add($defaultHost) }
 
     $udp = $null
     try {
@@ -124,9 +137,9 @@ function Find-ViaUdpBeacon([int]$WaitMs) {
 
 $found = $null
 
-# 1. Se o usuario informou explicitamente um IP/host, tenta direto primeiro
+# 1. Host explicito: testa somente o IP/host informado (1500 ms) e NAO cai silenciosamente para outro IP
 if ($PreferredHost) {
-    if (Test-TcpPortFast -TargetHost $PreferredHost -Port 22 -WaitMs 500) {
+    if (Test-TcpPortFast -TargetHost $PreferredHost -Port 22 -WaitMs 1500) {
         $found = [pscustomobject]@{
             Host       = $PreferredHost
             User       = $targetUser
@@ -136,23 +149,37 @@ if ($PreferredHost) {
             UptimeSec  = $null
             DeployInfo = $null
         }
+    } else {
+        if (-not $Quiet) {
+            Write-Host "[DISCOVERY] Nao foi possivel conectar via SSH (porta 22) no IP informado: $PreferredHost" -ForegroundColor Red
+            Write-Host "            Verifique cabo/Wi-Fi, ping $PreferredHost ou se a Raspberry Pi esta ligada." -ForegroundColor Yellow
+        }
+        exit 1
     }
 }
 
-# 2. Beacon UDP porta 5800 (padrao FRC — acha o robo automaticamente na rede Eletron-AGV)
+# 2. Modo automatico: Beacon UDP porta 5800 (padrao FRC — acha o robo automaticamente na rede Eletron-AGV)
 if (-not $found) {
     $found = Find-ViaUdpBeacon -WaitMs $TimeoutMs
 }
 
-# 3. Fallback deterministico (mDNS + ultimo IP conhecido) caso container ainda esteja parado
+# 3. Fallback deterministico (IP salvo / padrao 192.168.0.100 -> mDNS) caso container ainda esteja parado
 if (-not $found) {
     $candidates = @()
-    if ($savedHost) { $candidates += @{ Host = $savedHost; Method = 'CACHED_ENV' } }
+    $seenHosts = New-Object System.Collections.Generic.HashSet[string]
+
+    if ($fallbackHost -and $seenHosts.Add($fallbackHost)) {
+        $candMethod = if ($savedHost) { 'CACHED_ENV' } else { 'DEFAULT_IP' }
+        $candidates += @{ Host = $fallbackHost; Method = $candMethod }
+    }
+    if ($defaultHost -and $seenHosts.Add($defaultHost)) {
+        $candidates += @{ Host = $defaultHost; Method = 'DEFAULT_IP' }
+    }
     $candidates += @{ Host = 'agv-raspberry.local'; Method = 'MDNS_LOCAL' }
     $candidates += @{ Host = 'agv-eletron.local';   Method = 'MDNS_LOCAL' }
 
     foreach ($cand in $candidates) {
-        if (Test-TcpPortFast -TargetHost $cand.Host -Port 22 -WaitMs 500) {
+        if (Test-TcpPortFast -TargetHost $cand.Host -Port 22 -WaitMs 600) {
             $resolvedIp = $cand.Host
             try {
                 $addrs = [System.Net.Dns]::GetHostAddresses($cand.Host) |
@@ -176,14 +203,18 @@ if (-not $found) {
 if (-not $found) {
     if (-not $Quiet) {
         Write-Host "[DISCOVERY] Nenhum robo ELETRON-AGV encontrado na rede." -ForegroundColor Red
-        Write-Host "            Verifique se seu PC esta conectado no Wi-Fi/cabo do roteador Eletron-AGV." -ForegroundColor Yellow
+        Write-Host "            Verifique se seu PC esta conectado no Wi-Fi/cabo do roteador Eletron-AGV (padrao: $defaultHost)." -ForegroundColor Yellow
     }
     exit 1
 }
 
-# Atualiza rpi_target.env se o IP mudou
-if ($found.Host -and $found.Host -ne $savedHost) {
-    Save-DiscoveredTarget -FoundHost $found.Host -FoundUser $found.User
+# Preserva rpi_target.env quando PreferredHost for explicito (a menos que -SaveTarget seja passado)
+if ($found.Host) {
+    if ($SaveTarget) {
+        Save-DiscoveredTarget -FoundHost $found.Host -FoundUser $found.User
+    } elseif (-not $PreferredHost -and $found.Host -ne $savedHost) {
+        Save-DiscoveredTarget -FoundHost $found.Host -FoundUser $found.User
+    }
 }
 
 if ($Json) {

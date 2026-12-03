@@ -3,12 +3,30 @@
     [string]$RpiUser = "",
     [switch]$ForceBuild,
     [switch]$FollowLogs,
-    [switch]$SkipValidation
+    [switch]$SkipValidation,
+    [switch]$NonInteractive,
+    [switch]$SaveDefault
 )
 
 $ErrorActionPreference = "Stop"
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 Set-Location $RepoRoot
+
+$envFile     = Join-Path $PSScriptRoot "rpi_target.env"
+$defaultHost = "192.168.0.100"
+$defaultUser = "agv"
+
+if (Test-Path $envFile) {
+    Get-Content $envFile | ForEach-Object {
+        $line = $_.TrimStart([char]0xFEFF)
+        if ($line -match '^([^#=]+)=(.*)$') {
+            $k = $matches[1].Trim()
+            $v = $matches[2].Trim()
+            if ($k -eq 'RPI_HOST' -and $v) { $defaultHost = $v }
+            if ($k -eq 'RPI_USER' -and $v) { $defaultUser = $v }
+        }
+    }
+}
 
 $CacheDir       = Join-Path $PSScriptRoot "offline_cache"
 $CodeTarGz      = Join-Path $CacheDir "agv_code_update.tar.gz"
@@ -16,11 +34,70 @@ $ManifestCache  = Join-Path $CacheDir "last_deploy_manifest.json"
 $DeployInfoFile = Join-Path $RepoRoot "src\agv_dashboard\agv_dashboard\static\deploy_info.json"
 New-Item -ItemType Directory -Force -Path $CacheDir | Out-Null
 
-$swTotal = [System.Diagnostics.Stopwatch]::StartNew()
-
 Write-Host "======================================================================" -ForegroundColor Cyan
 Write-Host "  ELETRON AGV — DEPLOY ESTILO FRC / GRADLERIO (SEM SIMULACAO)" -ForegroundColor Cyan
 Write-Host "======================================================================" -ForegroundColor Cyan
+
+# Selecao interativa do IP da Raspberry Pi (Enter = padrao 192.168.0.100)
+$useAutoDiscovery = $false
+if ($RpiHost -and $RpiHost.Contains('@')) {
+    $parts = $RpiHost.Split('@', 2)
+    if ($parts[0].Trim() -and -not $RpiUser) { $RpiUser = $parts[0].Trim() }
+    $RpiHost = $parts[1].Trim()
+}
+
+if (-not $RpiHost) {
+    if (-not $NonInteractive) {
+        Write-Host ""
+        $rawInput = Read-Host "IP da Raspberry Pi [Enter = $defaultHost | digite outro IP | 'auto' = descoberta]"
+        $trimmed = if ($null -eq $rawInput) { "" } else { $rawInput.Trim() }
+
+        if (-not $trimmed) {
+            $RpiHost = $defaultHost
+        } elseif ($trimmed -ieq "auto") {
+            $useAutoDiscovery = $true
+        } elseif ($trimmed.Contains('@')) {
+            $parts = $trimmed.Split('@', 2)
+            if ($parts[0].Trim()) { $RpiUser = $parts[0].Trim() }
+            $RpiHost = $parts[1].Trim()
+            if (-not $RpiHost) { $RpiHost = $defaultHost }
+        } else {
+            $RpiHost = $trimmed
+        }
+    } else {
+        $useAutoDiscovery = $true
+    }
+}
+
+if (-not $RpiUser) { $RpiUser = $defaultUser }
+
+$swTotal = [System.Diagnostics.Stopwatch]::StartNew()
+
+function Find-LocalPython {
+    # Testa 'python' verificando execucao real (evita stub da Microsoft Store)
+    $pyCmd = Get-Command python -ErrorAction SilentlyContinue
+    if ($pyCmd) {
+        try {
+            $null = & python --version 2>&1
+            if ($LASTEXITCODE -eq 0) {
+                return @{ Exe = "python"; PrefixArgs = @() }
+            }
+        } catch {}
+    }
+
+    # Fallback para Python Launcher do Windows ('py -3')
+    $pyLauncher = Get-Command py -ErrorAction SilentlyContinue
+    if ($pyLauncher) {
+        try {
+            $null = & py -3 --version 2>&1
+            if ($LASTEXITCODE -eq 0) {
+                return @{ Exe = "py"; PrefixArgs = @("-3") }
+            }
+        } catch {}
+    }
+
+    return $null
+}
 
 # ------------------------------------------------------------------------------
 # FASE 1: PRE-VALIDACAO LOCAL (FAIL-FAST — NUNCA QUEBRA O ROBO COM ERRO DE SINTAXE)
@@ -34,10 +111,20 @@ if (-not $SkipValidation) {
     $pyFiles += (Join-Path $RepoRoot "scripts\teleop_joy_receiver.py")
     $pyFiles += (Join-Path $RepoRoot "scripts\rpi\agv_beacon.py")
 
-    & python -m py_compile $pyFiles
-    if ($LASTEXITCODE -ne 0) {
-        Write-Host "`n[ABORTADO] Erro de sintaxe Python encontrado! O robo NAO foi alterado." -ForegroundColor Red
-        exit 1
+    $localPy = Find-LocalPython
+    if ($localPy) {
+        $compileArgs = @()
+        $compileArgs += $localPy.PrefixArgs
+        $compileArgs += @("-m", "py_compile")
+        $compileArgs += $pyFiles
+        & $localPy.Exe @compileArgs
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "`n[ABORTADO] Erro de sintaxe Python encontrado! O robo NAO foi alterado." -ForegroundColor Red
+            exit 1
+        }
+        Write-Host "  [OK] Sintaxe Python aprovada ($($pyFiles.Count) arquivos via '$($localPy.Exe)')." -ForegroundColor Green
+    } else {
+        Write-Host "  [AVISO] Python nao encontrado localmente no Windows (python / py -3). Pulando validacao Python local." -ForegroundColor Yellow
     }
 
     if (Get-Command node -ErrorAction SilentlyContinue) {
@@ -54,30 +141,44 @@ if (-not $SkipValidation) {
                 Write-Host "`n[ABORTADO] Erro de sintaxe JavaScript no Dashboard! O robo NAO foi alterado." -ForegroundColor Red
                 exit 1
             }
+            Write-Host "  [OK] Sintaxe JavaScript do Dashboard aprovada." -ForegroundColor Green
         }
     }
-    Write-Host "  [OK] Validacao local aprovada ($($pyFiles.Count) arquivos Python + Dashboard JS)." -ForegroundColor Green
 }
 
 # ------------------------------------------------------------------------------
-# FASE 2: AUTO-DISCOVERY ESTILO ROBORIO (UDP BEACON :5800 -> mDNS -> CACHE)
+# FASE 2: CONEXAO / AUTO-DISCOVERY ESTILO ROBORIO
 # ------------------------------------------------------------------------------
-Write-Host "`n[2/4] Descobrindo robo ELETRON-AGV na rede..." -ForegroundColor Yellow
+if ($useAutoDiscovery) {
+    Write-Host "`n[2/4] Descobrindo robo ELETRON-AGV na rede (auto-discovery)..." -ForegroundColor Yellow
+} else {
+    Write-Host "`n[2/4] Verificando acesso SSH a ${RpiUser}@${RpiHost}..." -ForegroundColor Yellow
+}
+
 $discScript = Join-Path $PSScriptRoot "agv_discover.ps1"
 $discParams = @{ Json = $true; Quiet = $true }
-if ($RpiHost) { $discParams["PreferredHost"] = $RpiHost }
+if (-not $useAutoDiscovery -and $RpiHost) { $discParams["PreferredHost"] = $RpiHost }
 if ($RpiUser) { $discParams["PreferredUser"] = $RpiUser }
+if ($SaveDefault) { $discParams["SaveTarget"] = $true }
 
 $discOut = & $discScript @discParams
 if ($LASTEXITCODE -ne 0 -or -not $discOut) {
-    Write-Host "  [ERRO] Robo nao encontrado na rede Eletron-AGV!" -ForegroundColor Red
-    Write-Host "         Confira se voce esta conectado ao Wi-Fi/cabo do roteador Eletron-AGV." -ForegroundColor Yellow
+    if (-not $useAutoDiscovery -and $RpiHost) {
+        Write-Host "  [ERRO] Nao foi possivel alcancar a Raspberry Pi em $RpiHost (porta 22)!" -ForegroundColor Red
+        Write-Host "         Teste 'ping $RpiHost', confira o cabo/Wi-Fi ou tente novamente digitando 'auto'." -ForegroundColor Yellow
+    } else {
+        Write-Host "  [ERRO] Robo nao encontrado na rede Eletron-AGV!" -ForegroundColor Red
+        Write-Host "         Confira se voce esta conectado ao Wi-Fi/cabo do roteador Eletron-AGV." -ForegroundColor Yellow
+    }
     exit 1
 }
 $target = $discOut | ConvertFrom-Json
 $targetHost = $target.Host
 $targetUser = $target.User
 Write-Host "  [OK] Alvo localizado: ${targetUser}@${targetHost} (via $($target.Method))" -ForegroundColor Green
+if ($SaveDefault) {
+    Write-Host "  [OK] Destino padrao salvo em scripts/rpi/rpi_target.env (${targetUser}@${targetHost})." -ForegroundColor DarkGreen
+}
 
 # ------------------------------------------------------------------------------
 # FASE 3: MANIFESTO DE DEPLOY + DETECCAO INTELIGENTE (FAST SYMLINK vs COLCON)
@@ -175,11 +276,11 @@ if ($LASTEXITCODE -ne 0) { throw "Falha ao empacotar codigo." }
 
 $sizeKb = [math]::Round((Get-Item $CodeTarGz).Length / 1KB, 1)
 Write-Host "  Pacote leve: $sizeKb KB -> ${targetUser}@${targetHost}"
-scp -q $CodeTarGz "${targetUser}@${targetHost}:~/agv_code_update.tar.gz"
+scp -q -o ConnectTimeout=8 $CodeTarGz "${targetUser}@${targetHost}:~/agv_code_update.tar.gz"
 if ($LASTEXITCODE -ne 0) { throw "Falha ao enviar pacote via SCP." }
 
 # ------------------------------------------------------------------------------
-# FASE 4: APLICACAO NA RASPBERRY + HEALTH CHECK + AGVLOG OPCIONAL
+# FASE 4: APLICACAO NA RASPBERRY + UDEV + HEALTH CHECK + AGVLOG OPCIONAL
 # ------------------------------------------------------------------------------
 Write-Host "`n[4/4] Aplicando no container agv_eletron_real..." -ForegroundColor Yellow
 $runColconFlag = if ($needColcon) { "1" } else { "0" }
@@ -191,8 +292,21 @@ mkdir -p ~/AGV/src/agv_description/worlds ~/AGV/src/agv_description/meshes
 rm -rf ~/AGV/src/articubot_one
 tar --warning=no-timestamp -xzf ~/agv_code_update.tar.gz -C ~/AGV
 rm -f ~/agv_code_update.tar.gz
-sed -i 's/\r$//' ~/AGV/scripts/rpi/*.sh ~/AGV/scripts/rpi/*.py ~/AGV/scripts/teleop_joy_receiver.py ~/AGV/docker-compose.rpi.yml
+sed -i 's/\r$//' ~/AGV/scripts/rpi/*.sh ~/AGV/scripts/rpi/*.py ~/AGV/scripts/rpi/99-agv-devices.rules ~/AGV/scripts/teleop_joy_receiver.py ~/AGV/docker-compose.rpi.yml
 chmod +x ~/AGV/scripts/rpi/*.sh ~/AGV/scripts/rpi/*.py ~/AGV/scripts/teleop_joy_receiver.py
+
+if [ -f ~/AGV/scripts/rpi/99-agv-devices.rules ]; then
+  if ! cmp -s ~/AGV/scripts/rpi/99-agv-devices.rules /etc/udev/rules.d/99-agv-devices.rules 2>/dev/null; then
+    if sudo -n true 2>/dev/null; then
+      sudo cp ~/AGV/scripts/rpi/99-agv-devices.rules /etc/udev/rules.d/99-agv-devices.rules
+      sudo udevadm control --reload-rules && sudo udevadm trigger
+      echo "[RPi] Regras udev (/dev/agv_esp32) atualizadas automaticamente!"
+    else
+      echo "[RPi][AVISO] /etc/udev/rules.d/99-agv-devices.rules ausente ou desatualizado (sudo requer senha)."
+      echo "[RPi][DICA]  Execute a opcao [E] no menu_agv.bat (Reconhecer/Diagnosticar ESP32) para aplicar."
+    fi
+  fi
+fi
 
 if [ "$runColconFlag" = "1" ]; then
   echo "[RPi] Marcando recompilacao automatica segura (FULL_COLCON) no proximo boot do container..."
@@ -211,7 +325,7 @@ fi
 docker ps --filter "name=agv_eletron_real" --format "  [OK] Container: {{.Names}} | {{.Status}}"
 "@ -replace "`r", ""
 
-$remoteScript | ssh "${targetUser}@${targetHost}" "bash -s"
+$remoteScript | ssh -o ConnectTimeout=8 "${targetUser}@${targetHost}" "bash -s"
 if ($LASTEXITCODE -ne 0) { throw "Falha ao atualizar container na Raspberry Pi." }
 
 # Salva cache do manifesto estrutural apos envio
@@ -252,5 +366,5 @@ if ($readyResp) {
 
 if ($FollowLogs) {
     Write-Host "`n[AGVLog] Conectando aos logs ao vivo (Ctrl+C para sair)..." -ForegroundColor Cyan
-    ssh -t "${targetUser}@${targetHost}" "docker logs -f --tail 35 agv_eletron_real"
+    ssh -t -o ConnectTimeout=8 -o ServerAliveInterval=30 "${targetUser}@${targetHost}" "docker logs -f --tail 35 agv_eletron_real"
 }

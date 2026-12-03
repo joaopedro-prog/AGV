@@ -17,6 +17,7 @@ serial_bridge:
     baud_rate: 115200
     serial_timeout: 0.02
     auto_reconnect: true
+    auto_detect_serial: true             # Fallback automático: /dev/agv_esp32 -> /dev/ttyUSB0 -> /dev/ttyUSB1 -> /dev/ttyACM0 -> /dev/agv_esp32_uart -> /dev/serial0
     mock_serial_if_disconnected: false   # Produção real: nunca simular odometria sem MCU
 
     # --------------------------------------------------------------------------

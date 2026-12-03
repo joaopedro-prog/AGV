@@ -21,6 +21,12 @@ echo   [7] Abrir Painel Interativo de Missoes (agv_cmd)
 echo   [J] Controlar Robo por JOYSTICK USB (Simulado ou Real)
 echo   [W] Abrir DASHBOARD WEB no Navegador (Telemetria, HMI e Video)
 echo.
+echo   ===================== RASPBERRY PI (ROBO REAL) =====================
+echo   [R] Conectar via SSH na Raspberry Pi (Terminal Remoto)
+echo   [D] Fazer DEPLOY do Codigo para a Raspberry Pi (Escolher IP)
+echo   [E] Reconhecer / Diagnosticar ESP32 na Raspberry Pi (USB/Serial)
+echo   [L] Ver Logs ao Vivo da Raspberry Pi (Docker / ROS 2)
+echo.
 echo   -------------------------- FERRAMENTAS -----------------------------
 echo   [8] Recompilar o Workspace (colcon build)
 echo   [9] Baixar Atualizacoes do GitHub (git pull + docker + build)
@@ -29,9 +35,13 @@ echo   [G] Testar e Verificar Aceleracao da GPU (AMD / D3D12)
 echo   [Z] Comandos Rapidos do Gazebo (Janela Externa: Hot-Reload, Luz, Teleporte)
 echo   [0] Sair
 echo ======================================================================
-choice /C 123456789GZUJW0 /N /M "Digite a opcao: "
+choice /C 123456789GZUJWRDEL0 /N /M "Digite a opcao: "
 
-if errorlevel 15 goto SAIR
+if errorlevel 19 goto SAIR
+if errorlevel 18 goto CMD_RPI_LOGS
+if errorlevel 17 goto CMD_RPI_ESP32
+if errorlevel 16 goto CMD_RPI_DEPLOY
+if errorlevel 15 goto CMD_RPI_SSH
 if errorlevel 14 goto CMD_DASHBOARD
 if errorlevel 13 goto CMD_JOYSTICK
 if errorlevel 12 goto CMD_PUSH
@@ -82,6 +92,22 @@ goto MENU
 
 :CMD_JOYSTICK
 call controlar_joystick.bat
+goto MENU
+
+:CMD_RPI_SSH
+call conectar_ssh_rpi.bat
+goto MENU
+
+:CMD_RPI_DEPLOY
+call "%~dp0..\deploy_rpi.bat"
+goto MENU
+
+:CMD_RPI_ESP32
+call diagnosticar_esp32_rpi.bat
+goto MENU
+
+:CMD_RPI_LOGS
+call ver_logs_rpi.bat
 goto MENU
 
 :CMD_BUILD

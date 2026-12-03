@@ -2,7 +2,8 @@
     [string]$RpiHost = "",
     [string]$RpiUser = "",
     [switch]$SkipBuild,
-    [switch]$SkipDownloadDebs
+    [switch]$SkipDownloadDebs,
+    [switch]$NonInteractive
 )
 
 $ErrorActionPreference = "Stop"
@@ -10,19 +11,47 @@ $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 Set-Location $RepoRoot
 
 # Carrega destino padrao de scripts/rpi/rpi_target.env
-$envFile = Join-Path $PSScriptRoot "rpi_target.env"
+$envFile     = Join-Path $PSScriptRoot "rpi_target.env"
+$defaultHost = "192.168.0.100"
+$defaultUser = "agv"
+
 if (Test-Path $envFile) {
     Get-Content $envFile | ForEach-Object {
-        if ($_ -match '^([^#=]+)=(.*)$') {
+        $line = $_.TrimStart([char]0xFEFF)
+        if ($line -match '^([^#=]+)=(.*)$') {
             $k = $matches[1].Trim()
             $v = $matches[2].Trim()
-            if ($k -eq 'RPI_HOST' -and -not $RpiHost) { $RpiHost = $v }
-            if ($k -eq 'RPI_USER' -and -not $RpiUser) { $RpiUser = $v }
+            if ($k -eq 'RPI_HOST' -and $v) { $defaultHost = $v }
+            if ($k -eq 'RPI_USER' -and $v) { $defaultUser = $v }
         }
     }
 }
-if (-not $RpiHost) { $RpiHost = "192.168.0.101" }
-if (-not $RpiUser) { $RpiUser = "agv" }
+
+if ($RpiHost -and $RpiHost.Contains('@')) {
+    $parts = $RpiHost.Split('@', 2)
+    if ($parts[0].Trim() -and -not $RpiUser) { $RpiUser = $parts[0].Trim() }
+    $RpiHost = $parts[1].Trim()
+}
+
+if (-not $RpiHost) {
+    if (-not $NonInteractive) {
+        $rawInput = Read-Host "IP da Raspberry Pi [Enter = $defaultHost | outro IP ou user@ip]"
+        $trimmed = if ($null -eq $rawInput) { "" } else { $rawInput.Trim() }
+        if (-not $trimmed) {
+            $RpiHost = $defaultHost
+        } elseif ($trimmed.Contains('@')) {
+            $parts = $trimmed.Split('@', 2)
+            if ($parts[0].Trim()) { $RpiUser = $parts[0].Trim() }
+            $RpiHost = $parts[1].Trim()
+            if (-not $RpiHost) { $RpiHost = $defaultHost }
+        } else {
+            $RpiHost = $trimmed
+        }
+    } else {
+        $RpiHost = $defaultHost
+    }
+}
+if (-not $RpiUser) { $RpiUser = $defaultUser }
 
 $CacheDir   = Join-Path $PSScriptRoot "offline_cache"
 $DebDir     = Join-Path $CacheDir "docker_debs"
@@ -111,12 +140,12 @@ if ($LASTEXITCODE -ne 0) { throw "Falha ao empacotar codigo de producao." }
 
 # 4. Envia tudo via SSH/SCP para a Raspberry Pi
 Write-Host "`n[4/5] Enviando pacotes para ${RpiUser}@${RpiHost}..." -ForegroundColor Yellow
-ssh "${RpiUser}@${RpiHost}" "mkdir -p ~/AGV ~/agv_offline_bundle/docker_debs"
+ssh -o ConnectTimeout=8 "${RpiUser}@${RpiHost}" "mkdir -p ~/AGV ~/agv_offline_bundle/docker_debs"
 if ($LASTEXITCODE -ne 0) { throw "Falha de conexao SSH com ${RpiUser}@${RpiHost}." }
 
-scp (Join-Path $DebDir "*.deb") "${RpiUser}@${RpiHost}:~/agv_offline_bundle/docker_debs/"
-scp $ImgTarGz "${RpiUser}@${RpiHost}:~/agv_offline_bundle/agv-eletron-rpi.tar.gz"
-scp $CodeTarGz "${RpiUser}@${RpiHost}:~/agv_offline_bundle/agv_code_bundle.tar.gz"
+scp -o ConnectTimeout=8 (Join-Path $DebDir "*.deb") "${RpiUser}@${RpiHost}:~/agv_offline_bundle/docker_debs/"
+scp -o ConnectTimeout=8 $ImgTarGz "${RpiUser}@${RpiHost}:~/agv_offline_bundle/agv-eletron-rpi.tar.gz"
+scp -o ConnectTimeout=8 $CodeTarGz "${RpiUser}@${RpiHost}:~/agv_offline_bundle/agv_code_bundle.tar.gz"
 
 # 5. Descompacta e roda instalacao offline na Raspberry Pi
 Write-Host "`n[5/5] Executando instalacao offline do Docker e subindo AGV na Raspberry Pi..." -ForegroundColor Yellow
@@ -124,14 +153,14 @@ $extractScript = @'
 set -e
 mkdir -p ~/AGV
 tar --warning=no-timestamp -xzf ~/agv_offline_bundle/agv_code_bundle.tar.gz -C ~/AGV
-sed -i 's/\r$//' ~/AGV/scripts/rpi/*.sh ~/AGV/scripts/teleop_joy_receiver.py ~/AGV/docker-compose.rpi.yml
+sed -i 's/\r$//' ~/AGV/scripts/rpi/*.sh ~/AGV/scripts/rpi/99-agv-devices.rules ~/AGV/scripts/teleop_joy_receiver.py ~/AGV/docker-compose.rpi.yml
 chmod +x ~/AGV/scripts/rpi/*.sh ~/AGV/scripts/teleop_joy_receiver.py
 '@ -replace "`r", ""
 
-$extractScript | ssh "${RpiUser}@${RpiHost}" "bash -s"
+$extractScript | ssh -o ConnectTimeout=8 "${RpiUser}@${RpiHost}" "bash -s"
 if ($LASTEXITCODE -ne 0) { throw "Falha ao extrair codigo na Raspberry Pi." }
 
-ssh -t "${RpiUser}@${RpiHost}" "sudo bash ~/AGV/scripts/rpi/rpi_remote_setup_offline.sh"
+ssh -t -o ConnectTimeout=8 "${RpiUser}@${RpiHost}" "sudo bash ~/AGV/scripts/rpi/rpi_remote_setup_offline.sh"
 if ($LASTEXITCODE -ne 0) { throw "Falha na execucao remota na Raspberry Pi." }
 
 Write-Host "`n[CONCLUIDO] Robo pronto em http://${RpiHost}:8080" -ForegroundColor Green

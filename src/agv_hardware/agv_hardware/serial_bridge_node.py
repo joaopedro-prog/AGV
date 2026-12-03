@@ -15,6 +15,7 @@ Responsabilidades:
 
 import json
 import math
+import os
 import time
 from typing import Optional
 
@@ -70,6 +71,18 @@ class SerialBridgeNode(Node):
         self.declare_parameter('baud_rate', 115200)
         self.declare_parameter('serial_timeout', 0.02)
         self.declare_parameter('auto_reconnect', True)
+        self.declare_parameter('auto_detect_serial', True)
+        self.declare_parameter(
+            'fallback_serial_ports',
+            [
+                '/dev/agv_esp32',
+                '/dev/ttyUSB0',
+                '/dev/ttyUSB1',
+                '/dev/ttyACM0',
+                '/dev/agv_esp32_uart',
+                '/dev/serial0',
+            ],
+        )
         self.declare_parameter('mock_serial_if_disconnected', False)
 
         self.declare_parameter('wheel_radius', 0.0762)
@@ -92,6 +105,10 @@ class SerialBridgeNode(Node):
         self.baud_rate: int = self.get_parameter('baud_rate').value
         self.serial_timeout: float = float(self.get_parameter('serial_timeout').value)
         self.auto_reconnect: bool = bool(self.get_parameter('auto_reconnect').value)
+        self.auto_detect_serial: bool = bool(self.get_parameter('auto_detect_serial').value)
+        self.fallback_serial_ports: list = [
+            str(p) for p in self.get_parameter('fallback_serial_ports').value
+        ]
         self.mock_if_disconnected: bool = bool(self.get_parameter('mock_serial_if_disconnected').value)
 
         self.wheel_radius: float = float(self.get_parameter('wheel_radius').value)
@@ -112,9 +129,11 @@ class SerialBridgeNode(Node):
 
         # Estado da conexão serial e protocolo
         self.ser: Optional["serial.Serial"] = None
+        self.active_serial_port: str = self.serial_port
         self.tx_seq: int = 0
         self.last_rx_seq: int = 0
         self.last_reconnect_attempt = 0.0
+        self.last_connect_warn_time = 0.0
         self.serial_connected = False
         self.odometry_valid = False
         self.crc_errors = 0
@@ -179,20 +198,74 @@ class SerialBridgeNode(Node):
         )
 
     def _connect_serial(self):
+        now_ts = time.time()
         if not HAS_PYSERIAL:
+            self.serial_connected = False
+            self.odometry_valid = False
+            if now_ts - self.last_connect_warn_time >= 15.0:
+                self.last_connect_warn_time = now_ts
+                self.get_logger().warn(
+                    'Biblioteca pyserial indisponível; impossível abrir conexão serial com o ESP32.'
+                )
             return
-        try:
-            self.ser = serial.Serial(
-                port=self.serial_port,
-                baudrate=self.baud_rate,
-                timeout=self.serial_timeout
-            )
-            self.serial_connected = True
-            self.get_logger().info(f'Conexão serial estabelecida em {self.serial_port}!')
-        except Exception as exc:
+
+        candidate_ports = []
+        if self.serial_port:
+            candidate_ports.append(self.serial_port)
+        if self.auto_detect_serial:
+            for port in self.fallback_serial_ports:
+                if port and port not in candidate_ports:
+                    candidate_ports.append(port)
+
+        existing_ports = [port for port in candidate_ports if os.path.exists(port)]
+        if not existing_ports:
             self.ser = None
             self.serial_connected = False
             self.odometry_valid = False
+            if now_ts - self.last_connect_warn_time >= 10.0:
+                self.last_connect_warn_time = now_ts
+                self.get_logger().warn(
+                    f'Nenhuma porta serial do ESP32 encontrada (verificadas: {", ".join(candidate_ports)}). '
+                    'Verifique o cabo USB, alimentação do ESP32 e as regras udev.'
+                )
+            return
+
+        errors = []
+        for port in existing_ports:
+            try:
+                self.ser = serial.Serial(
+                    port=port,
+                    baudrate=self.baud_rate,
+                    timeout=self.serial_timeout
+                )
+                self.active_serial_port = port
+                self.serial_connected = True
+                self.rx_buffer.clear()
+                self.prev_ticks_left = None
+                self.prev_ticks_right = None
+                self.last_connect_warn_time = 0.0
+                if port != self.serial_port:
+                    self.get_logger().info(
+                        f'Conexão serial estabelecida em {port} @ {self.baud_rate} bps! '
+                        f'(via fallback automático; porta primária configurada: {self.serial_port})'
+                    )
+                else:
+                    self.get_logger().info(
+                        f'Conexão serial estabelecida em {port} @ {self.baud_rate} bps!'
+                    )
+                return
+            except Exception as exc:
+                errors.append(f'{port}: {exc}')
+
+        self.ser = None
+        self.serial_connected = False
+        self.odometry_valid = False
+        if now_ts - self.last_connect_warn_time >= 10.0:
+            self.last_connect_warn_time = now_ts
+            self.get_logger().error(
+                f'Falha ao abrir portas seriais disponíveis ({"; ".join(errors)}). '
+                'Verifique permissões (grupo dialout) ou se a porta está ocupada.'
+            )
 
     def cmd_vel_callback(self, msg: Twist):
         self.target_lin_x = msg.linear.x
@@ -285,6 +358,7 @@ class SerialBridgeNode(Node):
         # 3. Publicação de Status de Hardware (5 Hz)
         status_dict = {
             'serial_connected': self.serial_connected,
+            'serial_port': self.active_serial_port if self.serial_connected else '',
             'odometry_valid': self.odometry_valid,
             'safety_state': self.last_safety_state_str,
             'crc_errors': self.crc_errors

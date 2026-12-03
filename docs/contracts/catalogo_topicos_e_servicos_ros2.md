@@ -28,9 +28,12 @@ A arbitragem de movimento segue estritamente a configuração de prioridades def
 | `/camera/image_raw` | `sensor_msgs/msg/Image` | 15–20 Hz | `v4l2_camera` / Gazebo | Imagem crua (320x240 na RPi 3B) |
 | `/agv/line_error` | `geometry_msgs/msg/Vector3` | 15–20 Hz | `line_detector` | Erro lateral normalizado [-1.0..+1.0] e flag de linha visível |
 | `/agv/state` | `std_msgs/msg/String` | 10 Hz | `line_follower` / Supervisor | Estado atual da máquina de estados do AGV |
-| `/agv/battery_voltage`| `std_msgs/msg/Float32` | 2 Hz | `serial_bridge` | Tensão atual da bateria em Volts |
-| `/agv/hardware_status`| `std_msgs/msg/String` (JSON) | 5 Hz | `serial_bridge` | Conexão serial, odometria válida e estado de emergência |
+| `/agv/battery_voltage`| `std_msgs/msg/Float32` | 10 Hz | `sparkmax_driver` | Tensão média de barramento ($V_{\text{bus}}$) medida nos SPARK MAX |
+| `/agv/hardware_status`| `std_msgs/msg/String` (JSON) | 5 Hz | `sparkmax_driver` / `serial_bridge` | Saúde consolidada dos 2 SPARK MAX USB e do hub ESP32 |
+| `/agv/esp32_safety_status`| `std_msgs/msg/String` (JSON) | 10 Hz | `serial_bridge` | Estado do botão físico E-Stop e erros CRC16 do ESP32 |
+| `/agv/motors_telemetry`| `std_msgs/msg/String` (JSON) | 20 Hz | `sparkmax_driver` | Telemetria completa individual dos 2 motores REV NEO + SPARK MAX |
 | `/agv/obstacle_detected`| `std_msgs/msg/Bool` | 10 Hz | `serial_bridge` / LiDAR | Flag de obstáculo frontal ativo |
+| `/imu/data_raw` | `sensor_msgs/msg/Imu` | 30 Hz | `serial_bridge` (ESP32 MPU6050) | Acelerômetro e giroscópio 6-DOF lidos pelo ESP32 |
 
 ---
 
@@ -39,5 +42,8 @@ A arbitragem de movimento segue estritamente a configuração de prioridades def
 | Serviço | Tipo de Serviço | Servidor | Finalidade |
 | :--- | :--- | :--- | :--- |
 | `/agv/set_following` | `std_srvs/srv/SetBool` | `line_follower` | Habilita (true) ou desabilita (false) o seguidor de linha |
-| `/agv/reset_emergency`| `std_srvs/srv/Trigger` | `serial_bridge` | Executa o procedimento de rearme após parada de emergência física ou watchdog |
+| `/agv/reset_emergency`| `std_srvs/srv/Trigger` | `sparkmax_driver` + `serial_bridge` | Rearme coordenado após E-Stop físico ou falha de driver |
+| `/agv/clear_motor_faults`| `std_srvs/srv/Trigger` | `sparkmax_driver` | Limpa `Sticky Faults` nos dois controladores REV SPARK MAX |
+| `/agv/identify_left_motor`| `std_srvs/srv/Trigger` | `sparkmax_driver` | Faz piscar o LED de identificação do SPARK MAX Esquerdo (CAN ID 1) |
+| `/agv/identify_right_motor`| `std_srvs/srv/Trigger` | `sparkmax_driver` | Faz piscar o LED de identificação do SPARK MAX Direito (CAN ID 2) |
 | `/agv/cmd_stop` | `std_srvs/srv/Trigger` | Supervisor | Solicita parada remota controlada do AGV |

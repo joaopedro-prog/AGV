@@ -51,8 +51,17 @@ elif [ -f /boot/config.txt ]; then
 fi
 
 if [ -n "${BOOT_CFG}" ]; then
+  BOOT_DIR="$(dirname "${BOOT_CFG}")"
   grep -q "^dtparam=i2c_arm=on" "${BOOT_CFG}" || echo "dtparam=i2c_arm=on" >> "${BOOT_CFG}"
   grep -q "^enable_uart=1" "${BOOT_CFG}"      || echo "enable_uart=1" >> "${BOOT_CFG}"
+  # Pi Camera v1.3/v2 via V4L2 legado (bcm2835-v4l2 -> /dev/video0)
+  sed -i 's/^[[:space:]]*camera_auto_detect=1/#camera_auto_detect=1/' "${BOOT_CFG}"
+  grep -q "^start_x=1" "${BOOT_CFG}"          || echo "start_x=1" >> "${BOOT_CFG}"
+  grep -q "^gpu_mem=" "${BOOT_CFG}"           || echo "gpu_mem=128" >> "${BOOT_CFG}"
+  if grep -qi "Compute Module 4" /proc/device-tree/model 2>/dev/null && [ -f "${REPO_DIR}/scripts/rpi/cm4_dt-blob.bin" ]; then
+    cp "${REPO_DIR}/scripts/rpi/cm4_dt-blob.bin" "${BOOT_DIR}/dt-blob.bin"
+    echo "[OK] dt-blob.bin da CM4 instalado em ${BOOT_DIR}/dt-blob.bin."
+  fi
   echo "[OK] Parametros verificados em ${BOOT_CFG}."
 fi
 

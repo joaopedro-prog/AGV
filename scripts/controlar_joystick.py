@@ -190,9 +190,9 @@ def select_target():
     opt = input("Escolha a opcao [1]: ").strip()
     
     if opt == "2":
-        ip = input("Digite o IP do Robo Real [192.168.1.50]: ").strip()
+        ip = input("Digite o IP do Robo Real [192.168.0.101]: ").strip()
         if not ip:
-            ip = "192.168.1.50"
+            ip = "192.168.0.101"
         return "real", ip
     else:
         return "sim", "127.0.0.1"

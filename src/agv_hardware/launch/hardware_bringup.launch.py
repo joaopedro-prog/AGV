@@ -31,7 +31,7 @@ def generate_launch_description():
         }.items(),
     )
 
-    # 2. Twist Mux (Gerencia prioridades: Emergência 255 > Joystick 100 > Linha 30 > Nav2 10)
+    # 2. Twist Mux (Prioridades imutáveis: Emergência 255 > Joystick 100 > Linha 30 > Standby 10)
     twist_mux = Node(
         package='twist_mux',
         executable='twist_mux',
@@ -40,7 +40,16 @@ def generate_launch_description():
         remappings=[('/cmd_vel_out', '/diff_cont/cmd_vel_unstamped')],
     )
 
-    # 3. Ponte Serial com o ESP32 (REV Spark MAX PWM, Encoders KY-040 e 2x HC-SR04)
+    # 3. Atuador Principal de Tração: 2x REV SPARK MAX (FW 24.0.x) + REV NEO v1.1 via USB-C
+    sparkmax_driver = Node(
+        package='agv_hardware',
+        executable='sparkmax_driver',
+        name='sparkmax_driver',
+        output='screen',
+        parameters=[hw_params_file, {'use_sim_time': False}],
+    )
+
+    # 4. Hub Auxiliar ESP32: 2x Ultrassônicos HC-SR04 + E-Stop Físico + IMU MPU6050
     serial_bridge = Node(
         package='agv_hardware',
         executable='serial_bridge',
@@ -49,7 +58,7 @@ def generate_launch_description():
         parameters=[hw_params_file, {'use_sim_time': False}],
     )
 
-    # 4. GPIO RPi (Relés K1 Ventoinhas / K2 Fita LED) e IMU MPU6050 I2C
+    # 5. GPIO Raspberry Pi: Relés 12V K1 (Ventoinhas) e K2 (Fita LED 5050)
     rpi_sensors = Node(
         package='agv_hardware',
         executable='rpi_sensors',
@@ -58,7 +67,7 @@ def generate_launch_description():
         parameters=[hw_params_file, {'use_sim_time': False}],
     )
 
-    # 5. Câmera CSI / USB Real (v4l2_camera publicando 320x240 @ 15fps em /camera/image_raw)
+    # 6. Câmera CSI / USB Real (v4l2_camera publicando 320x240 @ 15fps em /camera/image_raw)
     camera_node = Node(
         package='v4l2_camera',
         executable='v4l2_camera_node',
@@ -69,7 +78,7 @@ def generate_launch_description():
         condition=IfCondition(enable_camera),
     )
 
-    # 6. Sensor LiDAR 360° RPLIDAR A1 (condicional a enable_lidar)
+    # 7. Sensor LiDAR 360° RPLIDAR A1 (condicional a enable_lidar)
     lidar_node = Node(
         package='rplidar_ros',
         executable='rplidar_composition',
@@ -108,6 +117,7 @@ def generate_launch_description():
         ),
         rsp,
         twist_mux,
+        sparkmax_driver,
         serial_bridge,
         rpi_sensors,
         camera_node,

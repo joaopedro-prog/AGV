@@ -1,11 +1,11 @@
 # ELETRON AGV — Autonomous Mobile Robot (ROS 2 Humble)
 
-Plataforma completa de desenvolvimento, simulação física de alta fidelidade e operação embarcada para o **Robô Móvel Autônomo (ELETRON AGV)** baseada em **ROS 2 Humble**, **Raspberry Pi CM4 / 3B / 4B (ARM64 Headless sem simulação)**, **ESP32 DevKit V1**, **2× REV Spark MAX** e **2× Motores CIM 2.5"**.
+Plataforma completa de desenvolvimento, simulação física de alta fidelidade e operação embarcada para o **Robô Móvel Autônomo (ELETRON AGV)** baseada em **ROS 2 Humble**, **Raspberry Pi CM4 / 3B / 4B (ARM64 Headless sem simulação)**, **2× REV SPARK MAX (`Firmware 24.0.x` via USB-C direto)**, **2× Motores Brushless REV NEO v1.1** e **ESP32 DevKit V1 (Hub de Sensores & E-Stop)**.
 
 O fluxo de conexão, deploy e diagnóstico foi inspirado no ecossistema da **FIRST Robotics Competition (FRC — roboRIO / GradleRIO / WPILib VS Code / Driver Station)**:
 - **Rede dedicada do robô (`Eletron-AGV`)** com **descoberta automática via Beacon UDP (`:5800`)** — sem precisar descobrir IP manualmente.
 - **Deploy 100% offline em 1 clique** direto do **VS Code (`Ctrl + Shift + B`)** ou por **`deploy_rpi.bat`**, com pré-validação local de sintaxe, modo rápido `FAST_SYMLINK` e zero arquivos de simulação enviados à Raspberry Pi.
-- **Dashboard Web estilo FRC Driver Station (`http://<IP>:8080`)** com 3 LEDs de status (**COMMS**, **ROBOT CODE**, **ESP32 / HW**), badge do último deploy ativo, atalho **`ESPAÇO` = E-STOP**, controle dos relés 12V, curvas de aceleração (Curva S / Trapezoidal), osciloscópio multi-node e console **AGVLog** ao vivo (`/rosout`).
+- **Dashboard Web estilo FRC Driver Station (`http://<IP>:8080`)** com 4 LEDs de status (**COMMS**, **ROBOT CODE**, **ESP32 / HW**, **JOYSTICK**), Cockpit modular UX (cards retráteis, arrastáveis e redimensionáveis + Gamepad API USB), **aba dedicada `⚡ Motores & SPARK MAX`**, osciloscópio multi-node e console **AGVLog** ao vivo (`/rosout`).
 
 ---
 
@@ -30,24 +30,22 @@ O fluxo de conexão, deploy e diagnóstico foi inspirado no ecossistema da **FIR
 O projeto separa estritamente a **camada de simulação (apenas no PC)** do **runtime embarcado de produção (apenas na Raspberry Pi, sem Gazebo/RViz/X11)**:
 
 ```text
-                       [ CÂMERA CSI / USB V4L2 ]              [ ESP32 DevKit V1 ]
-                                   │                                  ▲  (2x Spark MAX PWM 50Hz, 2x KY-040 20:1,
-                                   │ /dev/video0                      │   2x HC-SR04 Frontais, E-Stop GPIO 33)
-┌──────────────────────────────────┼──────────────────────────────────┼──────────────────────────────────────────┐
-│ RASPBERRY PI (CM4/3B/4B) DOCKER  ▼                                  ▼  UART 115200 bps (CRC16-CCITT, 30 Hz)   │
-│                          [v4l2_camera_node]                [serial_bridge_node]        [rpi_sensors_node]      │
-│                                  │                                  ▲  │ /agv/ultrasonic_*    │ /imu/data_raw  │
-│                                  │ /camera/image_raw                │  │ /odom                │ Relés K1 / K2  │
-│                                  ▼                                  │  ▼                      ▼                │
-│                         [line_detector_node]                        │ [agv_dashboard_node :8080]               │
-│                        (OpenCV ROI: acha a fita)                    │ (Driver Station + MJPEG + Scope + /rosout│
-│                                  │                                  │  AGVLog + Relés + Perfis de Movimento)   │
-│                                  │ /agv/line_error                  │                                          │
-│                                  ▼                                  │ /diff_cont/cmd_vel_unstamped             │
-│                  [line_follower_node (PID + S-Curve)] ──► [twist_mux] ┘                                        │
-│                                                           ▲                                                    │
-│                                                           │ /cmd_vel_joy (Prio 100) / /cmd_vel_emergency (255) │
-│                     [agv_beacon.py :5800 UDP]   [teleop_joy_receiver :9876 UDP]                                │
+     [ CÂMERA CSI / USB ]         [ 2× REV SPARK MAX (ID 1 & 2) ]          [ ESP32 DevKit V1 ]
+              │                     ▲  2× USB-C CDC (/dev/ttyACM*)          │  (E-Stop GPIO 33, 2× HC-SR04,
+              │ /dev/video0         │  12-Byte Binary @ 50Hz + NEO v1.1     │   IMU MPU6050 I2C GPIO 21/22)
+┌─────────────┼─────────────────────┼───────────────────────────────────────┼────────────────────────────────────┐
+│ RASPBERRY PI▼                     ▼                                       ▼  UART 115200 bps ($SENS CRC16 30Hz)│
+│   [v4l2_camera_node]     [sparkmax_driver_node]                  [serial_bridge_node]     [rpi_sensors_node]   │
+│             │             ▲  │ /odom, /joint_states                       │ /agv/ultrasonic_*  │ Relés K1/K2 │
+│             │             │  │ /agv/motors_telemetry                      │ /imu/data_raw      │ BCM 17 / 27 │
+│             ▼             │  ▼ /agv/battery_voltage                       ▼                    ▼               │
+│   [line_detector_node]    │  └──────────────────────────► [agv_dashboard_node :8080] ◄─────────────────────────┘
+│   (OpenCV ROI 320×240)    │                               (Cockpit UX + ⚡ Motores SPARK MAX + Scope + AGVLog) │
+│             │             │ /diff_cont/cmd_vel_unstamped                                                     │
+│             ▼             │                                                                                    │
+│   [line_follower_node] ─► [twist_mux] ◄── /cmd_vel_joy (100) / /cmd_vel_emergency (255)                        │
+│                           ▲                                                                                    │
+│   [agv_beacon.py :5800]   └── [teleop_joy_receiver :9876 UDP] & Web Gamepad API                                │
 └────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -87,7 +85,7 @@ AGV/
 │
 ├── firmware/
 │   └── agv_mcu_firmware/
-│       └── agv_mcu_firmware.ino  # Firmware ESP32 (2x Spark MAX 50Hz, 2x KY-040 20:1, 2x HC-SR04, CRC16)
+│       └── agv_mcu_firmware.ino  # Firmware ESP32 v2.0 (2x HC-SR04, E-Stop GPIO 33, IMU MPU6050 I2C, CRC16)
 │
 ├── scripts/
 │   ├── rpi/
@@ -95,11 +93,12 @@ AGV/
 │   │   ├── agv_discover.ps1              # Descobre automaticamente IP/versão da RPi na rede Eletron-AGV
 │   │   ├── agv_deploy.ps1                # Motor de deploy estilo GradleRIO (validação + FAST_SYMLINK)
 │   │   ├── agv_logs.ps1                  # Console AGVLog (estilo RioLog) no terminal do VS Code
+│   │   ├── sparkmax_usb_probe.py         # Sonda de bancada USB-C para validar SPARK MAX (ID, Vbus, RPM, Temp)
 │   │   ├── setup_offline_rpi.ps1         # Empacota Docker .deb + imagem ARM64 e instala 100% offline
 │   │   ├── rpi_remote_setup_offline.sh   # Instalador executado na RPi offline (Docker .deb, I2C, UART, udev)
 │   │   ├── setup_rpi.sh                  # Instalador alternativo para RPi com acesso à internet
 │   │   ├── entrypoint_rpi.sh             # Entrypoint de produção (auto-build seguro, Beacon, Teleop, ROS 2)
-│   │   ├── 99-agv-devices.rules          # Regras udev (/dev/agv_esp32, /dev/agv_cam, GPIO, I2C)
+│   │   ├── 99-agv-devices.rules          # Regras udev (/dev/agv_esp32, /dev/ttyACM* ignore ModemManager, câmera)
 │   │   └── rpi_target.env                # Último IP/usuário descoberto automaticamente
 │   ├── menu_agv.bat / 1_..8_*.bat        # Atalhos do ambiente de simulação no Windows
 │   ├── tcp_proxy.py                      # Ponte TCP localhost:8080 -> container Windows
@@ -117,8 +116,8 @@ AGV/
 │   │   └── worlds/               # armazem_logistico.world, pista_completa_plana.world, pista_teste_8_tiles.world
 │   │
 │   ├── agv_hardware/             # [PACOTE 2] HAL Raspberry Pi & ESP32 + Orquestração Mestre
-│   │   ├── agv_hardware/         # serial_bridge_node.py (CRC16 30Hz) e rpi_sensors_node.py (Relés K1/K2 + MPU6050)
-│   │   ├── config/               # hardware_params.yaml (portas, KY-040 800 ticks/rev, pinos BCM 17/27)
+│   │   ├── agv_hardware/         # sparkmax_driver_node.py (Dual USB-C), sparkmax_protocol.py, serial_bridge_node.py e rpi_sensors_node.py
+│   │   ├── config/               # hardware_params.yaml (CAN ID 1/2, redução 20:1, pinos BCM 17/27)
 │   │   └── launch/               # agv_complete.launch.py e hardware_bringup.launch.py
 │   │
 │   ├── agv_brain/                # [PACOTE 3] Visão Computacional OpenCV + PID + Curvas de Aceleração
@@ -138,19 +137,21 @@ AGV/
 
 ## 3. Hardware Real (KiCad Rev 2.0) e Modelo CAD
 
-### Eletrônica Oficial (Sem LiDAR — 2× Ultrassônicos Frontais)
+### Eletrônica Oficial (Dual REV SPARK MAX USB + ESP32 Hub de Sensores)
 - **Computador Embarcado:** Raspberry Pi **CM4 (eMMC + Wi-Fi + `CM4-to-Pi3-Adapter`)**, 3B ou 4B rodando Ubuntu Server 22.04 LTS (64-bit ARM64).
 - **Roteador Dedicado:** Rede local dedicada **`Eletron-AGV`** conectada à Raspberry Pi (equivalente ao rádio da FRC).
-- **Microcontrolador:** ESP32 DevKit V1 (`firmware/agv_mcu_firmware/agv_mcu_firmware.ino`) em UART `115200 bps` com **CRC16-CCITT** e **Watchdog 200 ms**:
-  - **Motores (2× REV Spark MAX + CIM 2.5"):** Servo PWM 50 Hz (`1000–2000 µs`, `1500 µs` neutro) em `GPIO 13` (`PWM_LEFT`) e `GPIO 14` (`PWM_RIGHT`).
-  - **Encoders (2× KY-040 em redução 20:1 = `800 ticks/volta`):** `GPIO 34/35` (Esq.) e `GPIO 39/36` (Dir.).
+- **Tração Brushless Direta (`sparkmax_driver_node.py`):**
+  - **2× REV SPARK MAX (`Firmware 24.0.x` obrigatório)** conectados por **2 cabos USB-C diretos** na Raspberry Pi (`/dev/ttyACM0`, `/dev/ttyACM1` — `VID 0483 : PID 5740`, auto-identificados por **`CAN ID 1` = Esquerdo** e **`CAN ID 2` = Direito**).
+  - **2× Motores Brushless REV NEO v1.1** com sensor Hall integrado (redução `20:1`) e **malha PID de velocidade a 1 kHz rodando internamente no SPARK MAX**.
+  - **Telemetria completa @ 20 Hz (`/agv/motors_telemetry`):** RPM real vs alvo, posição acumulada, corrente (A), tensão $V_{\text{bus}}$ e aplicada (V), duty cycle (%), temperatura do motor (°C), potência (W/Wh), torque estimado (N·m), `I-Accum` e flags de `Faults` / `Sticky Faults`.
+- **Hub de Sensores & Segurança (`ESP32 DevKit V1` — `agv_mcu_firmware.ino`):** UART `115200 bps` (`$SENS` @ 30 Hz + **CRC16-CCITT**):
   - **2× Ultrassônicos Frontais (`HC-SR04` com divisor `1k/2k`):** `TRIG_SHARED = GPIO 27`, `ECHO1 = GPIO 26` (Esq.), `ECHO2 = GPIO 25` (Dir.) $\rightarrow$ `/agv/ultrasonic_left` e `/agv/ultrasonic_right`.
-  - **Botão Emergência Físico (`BTN_E_STOP`):** `GPIO 33` (`INPUT_PULLUP`).
-- **GPIO e Sensores da Raspberry Pi (`rpi_sensors_node.py`):**
+  - **IMU 6-DOF (`MPU6050`):** I2C `GPIO 21/22` (`400 kHz`, timeout `5 ms`) $\rightarrow$ `/imu/data_raw`.
+  - **Botão Emergência Físico (`BTN_E_STOP`):** `GPIO 33` (`INPUT_PULLUP`) $\rightarrow$ trava Heartbeat dos SPARK MAX imediatamente.
+- **GPIO e Câmera da Raspberry Pi:**
   - **Relé K1 (`BCM GPIO 17` / Pino 11):** Ventoinhas 12V (controle manual ON/OFF pelo Dashboard).
   - **Relé K2 (`BCM GPIO 27` / Pino 13):** Fita LED 5050 12V (controle manual ON/OFF pelo Dashboard + alerta piscante quando ligada em emergência).
-  - **IMU 6-DOF (`MPU6050`):** I2C `BCM 2/3` (`/dev/i2c-1`, `0x68`) $\rightarrow$ `/imu/data_raw`.
-  - **Câmera Inferior:** CSI / USB V4L2 (`/dev/video0`, `320×240 @ 15 FPS`) $\rightarrow$ `/camera/image_raw`.
+  - **Câmera Inferior:** Pi Camera v1.3 (`OV5647`) CSI / USB V4L2 (`/dev/video0`, `320×240 @ 15 FPS`) $\rightarrow$ `/camera/image_raw`.
 
 ### Modelo CAD Real (`src/agv_description`)
 - Massa estrutural total calibrada: **$\approx 9.75\text{ kg}$** (chassi Alumínio 6061-T6 $\approx 9.19\text{ kg}$, 2 rodas motrizes PU $\varnothing = 0.1524\text{ m}$, bitola $0.468\text{ m}$, 4 rodízios passivos anti-tombamento com folga de $3\text{ mm}$).
@@ -191,17 +192,16 @@ Acessível em **`http://<IP_DA_RPI>:8080`** no robô físico (ou **`http://local
 - **Badge de Deploy Ativo:** exibe hostname da Raspberry, hash do commit, horário exato do último deploy, modo (`FAST_SYMLINK` / `FULL_COLCON`) e uptime.
 - **Atalho Global de Segurança:** apertar **`ESPAÇO`** no teclado (fora de campos de texto) dispara **E-STOP (Prioridade 255)** instantaneamente.
 
-### 3 Abas Integradas
-1. **🕹️ Cockpit & Operação:**
-   - Botões **START**, **STOP**, **E-STOP**, **RESET** e D-pad de teleoperação manual.
-   - **Relés 12V da Raspberry Pi:** botões liga/desliga ao vivo para **Ventoinha (Relé K1 • GPIO 17)** e **Fita LED 12V (Relé K2 • GPIO 27)**.
-   - **Perfis & Curva de Aceleração:** seleção em tempo real de perfil, tipo de curva, sliders ajustáveis e pré-visualização gráfica da resposta.
-   - **Câmera MJPEG ao vivo (`/api/camera_stream`)** com troca entre HUD de detecção de linha e câmera crua.
-   - **Radar dos 2× Ultrassônicos Frontais** (`US1 Esq` / `US2 Dir`), **IMU MPU6050 6-DOF**, odometria, bateria e contador CRC16.
-2. **📈 Osciloscópio & Telemetria por Node:**
-   - **1 Escopo Unificado** ou **2 Escopos (A + B)** em `<canvas>` HiDPI, janelas de `15s / 30s / 60s / 120s`, cursor interativo (*crosshair* com tooltip), tabela de estatísticas (Atual / Mín / Máx / Média) e **Exportar CSV**.
-   - Catálogo de sinais agrupados por node ROS 2 (`/twist_mux & Motores`, `/line_follower`, `/line_detector`, `/serial_bridge & /odom`, `/rpi_sensors`, `/agv_dashboard_node`) com **Presets de 1 clique** (incluindo *Motor: Vel. Comandada vs Real*, *Curva de Aceleração*, *Rodas Esq/Dir rad/s*, *Malha PID*, *Ultrassônicos*, *IMU* e *Energia & Relés*).
-3. **📟 AGVLog (Console ao Vivo):**
+### 4 Abas Integradas
+1. **🕹️ Cockpit & Operação (UX Modular):**
+   - Cards expansíveis, retráteis com resumo ao vivo, reordenáveis por drag-and-drop e com largura/altura ajustáveis + presets de visão (*Completo / Pilotagem / Sintonia / Monitor*).
+   - Botões **START**, **STOP**, **E-STOP**, **RESET**, D-Pad/WASD e suporte nativo a **Joystick USB no navegador (Web Gamepad API)** com liberação automática do `twist_mux` ao soltar os analógicos.
+   - **Relés 12V da Raspberry Pi**, **Perfis & Curva de Aceleração**, **Câmera MJPEG ao vivo**, **Radar dos 2× Ultrassônicos Frontais** e **IMU MPU6050 6-DOF**.
+2. **⚡ Motores & SPARK MAX (Dual REV NEO v1.1):**
+   - Painéis gêmeos **Motor Esquerdo (CAN ID 1)** vs **Motor Direito (CAN ID 2)** com RPM alvo/real/erro, posição acumulada, corrente (A), tensão $V_{\text{bus}}$ e aplicada (V), duty cycle (%), potência (W / Wh), torque (N·m), temperatura (°C), `I-Accum` PID, matriz de `Faults` / `Sticky Faults`, botões **`Limpar Sticky Faults`** e **`Piscar LED (Identify)`**, além de analisador gráfico comparativo em tempo real (também emulado na simulação Gazebo!).
+3. **📈 Osciloscópio & Telemetria por Node:**
+   - **1 Escopo Unificado** ou **2 Escopos (A + B)** em `<canvas>` HiDPI, janelas de `15s / 30s / 60s / 120s`, cursor interativo (*crosshair* com tooltip), tabela de estatísticas (Atual / Mín / Máx / Média) e **Exportar CSV** (incluindo sinais dos SPARK MAX).
+4. **📟 AGVLog (Console ao Vivo):**
    - Leitor nativo do tópico **`/rosout`** (`GET /api/logs`) com cores por severidade (`DEBUG`, `INFO`, `WARN`, `ERROR`, `FATAL`), filtro por nó/nível/texto, pausa de auto-scroll, download `.log` e detecção automática de reinício pós-deploy.
 
 ---

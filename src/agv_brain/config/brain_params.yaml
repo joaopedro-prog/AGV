@@ -7,8 +7,16 @@ line_detector:
     image_topic: "/camera/image_raw"
     publish_debug_image: true            # Publica HUD com erro e centróide em /agv/line_debug_image
 
-    # Modo de detecção: "dark_line" (linha preta no piso claro) ou "hsv" (fita colorida)
-    detection_mode: "dark_line"
+    # Modo de detecção:
+    #   "white_line" : fita branca padrão em pisos variados (marrom, preto, cinza, normal)
+    #   "dark_line"  : linha preta em piso claro
+    #   "hsv"        : fita colorida via faixa HSV
+    detection_mode: "white_line"
+
+    # Parâmetros de segmentação para white_line:
+    white_max_saturation: 75             # Saturação máxima (0-255): rejeita pisos coloridos (marrom/madeira/terracota)
+    white_min_value: 135                 # Luminância mínima absoluta (V em HSV) para considerar branco
+    white_contrast_margin: 35            # Margem mínima acima da mediana de luminância do piso na ROI
 
     # Na detecção dark_line:
     # A imagem é normalizada no contraste. Valores abaixo de dark_threshold (0-255) são considerados linha.

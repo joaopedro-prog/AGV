@@ -20,11 +20,13 @@ Responsabilidades (Pós-Migração de Tração para REV SPARK MAX USB Direto):
   4. Expõe o serviço `/agv/esp32_reset` (`std_srvs/srv/Trigger`) que envia `$RESET,<seq>*<CRC16>`.
 """
 
+import glob
 import json
 import math
 import os
+import threading
 import time
-from typing import List, Optional
+from typing import List, Optional, Set, Tuple
 
 import rclpy
 from rclpy.node import Node
@@ -36,8 +38,14 @@ from std_srvs.srv import Trigger
 try:
     import serial
     HAS_PYSERIAL = True
+    try:
+        import serial.tools.list_ports
+        HAS_LIST_PORTS = True
+    except ImportError:
+        HAS_LIST_PORTS = False
 except ImportError:
     HAS_PYSERIAL = False
+    HAS_LIST_PORTS = False
 
 
 SAFETY_CODE_MAP = {
@@ -49,6 +57,27 @@ SAFETY_CODE_MAP = {
 }
 
 ESTOP_STATES = ('HARDWARE_ESTOP_ACTIVE', 'ESTOP_CLEARED_PENDING_RESET')
+
+# REV SPARK MAX USB CDC-ACM (0483:5740) — NUNCA abrir no serial_bridge
+SPARKMAX_VID = 0x0483
+SPARKMAX_PID = 0x5740
+
+# Pontes USB-UART comuns em placas ESP32 (CP210x, CH340, CH9102, FT232R) e ESP32-S3/C3 nativo (303a:*)
+ESP32_USB_UART_IDS: Tuple[Tuple[int, int], ...] = (
+    (0x10C4, 0xEA60),
+    (0x1A86, 0x7523),
+    (0x1A86, 0x55D4),
+    (0x0403, 0x6001),
+)
+ESP32_NATIVE_USB_VID = 0x303A
+
+DEFAULT_FALLBACK_SERIAL_PORTS = [
+    '/dev/agv_esp32',
+    '/dev/ttyUSB0',
+    '/dev/ttyUSB1',
+    '/dev/agv_esp32_uart',
+    '/dev/serial0',
+]
 
 
 def calculate_crc16(data_bytes: bytes) -> int:
@@ -94,33 +123,9 @@ class SerialBridgeNode(Node):
         self.declare_parameter('serial_timeout', 0.01)
         self.declare_parameter('auto_reconnect', True)
         self.declare_parameter('auto_detect_serial', True)
-        self.declare_parameter(
-            'fallback_serial_ports',
-            [
-                '/dev/agv_esp32',
-                '/dev/ttyUSB0',
-                '/dev/ttyUSB1',
-                '/dev/ttyACM0',
-                '/dev/agv_esp32_uart',
-                '/dev/serial0',
-            ],
-        )
-        self.declare_parameter('mock_serial_if_disconnected', False)
-
-        self.declare_parameter('wheel_radius', 0.0762)
-        self.declare_parameter('wheel_separation', 0.468)
-        self.declare_parameter('encoder_ticks_per_rev', 3436)
-        self.declare_parameter('max_wheel_speed_rad_s', 15.0)
-
-        self.declare_parameter('invert_left_motor', False)
-        self.declare_parameter('invert_right_motor', False)
-        self.declare_parameter('invert_left_encoder', False)
-        self.declare_parameter('invert_right_encoder', False)
-
-        self.declare_parameter('cmd_vel_timeout_sec', 0.5)
-        self.declare_parameter('publish_odom_tf', True)
-        self.declare_parameter('odom_frame_id', 'odom')
-        self.declare_parameter('base_frame_id', 'base_link')
+        self.declare_parameter('fallback_serial_ports', DEFAULT_FALLBACK_SERIAL_PORTS)
+        self.declare_parameter('send_heartbeat', True)
+        self.declare_parameter('rx_timeout_sec', 0.5)
         self.declare_parameter('obstacle_stop_distance_m', 0.25)
         self.declare_parameter('imu_frame_id', 'base_link')
 
@@ -129,62 +134,26 @@ class SerialBridgeNode(Node):
         self.serial_timeout: float = float(self.get_parameter('serial_timeout').value)
         self.auto_reconnect: bool = bool(self.get_parameter('auto_reconnect').value)
         self.auto_detect_serial: bool = bool(self.get_parameter('auto_detect_serial').value)
-        self.fallback_serial_ports: list = [
+        self.fallback_serial_ports: List[str] = [
             str(p) for p in self.get_parameter('fallback_serial_ports').value
         ]
-        self.mock_if_disconnected: bool = bool(self.get_parameter('mock_serial_if_disconnected').value)
-
-        self.wheel_radius: float = float(self.get_parameter('wheel_radius').value)
-        self.wheel_separation: float = float(self.get_parameter('wheel_separation').value)
-        self.ticks_per_rev: int = int(self.get_parameter('encoder_ticks_per_rev').value)
-        self.max_wheel_rad_s: float = float(self.get_parameter('max_wheel_speed_rad_s').value)
-
-        self.invert_left_motor: bool = bool(self.get_parameter('invert_left_motor').value)
-        self.invert_right_motor: bool = bool(self.get_parameter('invert_right_motor').value)
-        self.invert_left_enc: bool = bool(self.get_parameter('invert_left_encoder').value)
-        self.invert_right_enc: bool = bool(self.get_parameter('invert_right_encoder').value)
-
-        self.cmd_vel_timeout: float = float(self.get_parameter('cmd_vel_timeout_sec').value)
-        self.publish_odom_tf: bool = bool(self.get_parameter('publish_odom_tf').value)
-        self.odom_frame_id: str = self.get_parameter('odom_frame_id').value
-        self.base_frame_id: str = self.get_parameter('base_frame_id').value
+        self.send_heartbeat: bool = bool(self.get_parameter('send_heartbeat').value)
+        self.rx_timeout_sec: float = float(self.get_parameter('rx_timeout_sec').value)
         self.obstacle_stop_dist: float = float(self.get_parameter('obstacle_stop_distance_m').value)
         self.imu_frame_id: str = str(self.get_parameter('imu_frame_id').value)
 
-        # Estado da conexão serial e protocolo
-        self.ser: Optional["serial.Serial"] = None
-        self.active_serial_port: str = self.serial_port
+        self._lock = threading.RLock()
+        self.ser: Optional['serial.Serial'] = None
+        self.active_serial_port: str = ''
         self.tx_seq: int = 0
         self.last_rx_seq: int = 0
-        self.last_reconnect_attempt = 0.0
-        self.last_connect_warn_time = 0.0
-        self.serial_connected = False
-        self.odometry_valid = False
-        self.crc_errors = 0
-        self.consecutive_crc_errors = 0
-
-        # Estado de Odometria
-        self.x = 0.0
-        self.y = 0.0
-        self.yaw = 0.0
-        self.left_wheel_pos_rad = 0.0
-        self.right_wheel_pos_rad = 0.0
-        self.left_wheel_vel_rad_s = 0.0
-        self.right_wheel_vel_rad_s = 0.0
-        self.prev_ticks_left: Optional[int] = None
-        self.prev_ticks_right: Optional[int] = None
-
-        now = self.get_clock().now()
-        self.last_odom_time = now
-        self.last_valid_telem_time = now
-        self.last_cmd_time = now
-
-        # Estado de comando
-        self.target_lin_x = 0.0
-        self.target_ang_z = 0.0
-        self.last_safety_state_str = "DISCONNECTED"
-
-        # Buffer de recepção
+        self.last_reconnect_attempt: float = 0.0
+        self.last_connect_warn_time: float = 0.0
+        self.serial_connected: bool = False
+        self.last_valid_rx_mono: float = 0.0
+        self.crc_errors: int = 0
+        self.consecutive_crc_errors: int = 0
+        self.last_safety_state_str: str = 'DISCONNECTED'
         self.rx_buffer = bytearray()
 
         # Publishers exclusivos do Hub Auxiliar ESP32 (sem conflito com sparkmax_driver)
@@ -211,140 +180,170 @@ class SerialBridgeNode(Node):
             f'Porta: {self.serial_port} @ {self.baud_rate} bps | CRC16-CCITT Ativo'
         )
 
-    def _connect_serial(self):
-        now_ts = time.time()
-        if not HAS_PYSERIAL:
-            self.serial_connected = False
-            self.odometry_valid = False
-            if now_ts - self.last_connect_warn_time >= 15.0:
-                self.last_connect_warn_time = now_ts
-                self.get_logger().warn(
-                    'Biblioteca pyserial indisponível; impossível abrir conexão serial com o ESP32.'
-                )
-            return
+    def _collect_usb_port_metadata(self) -> Tuple[Set[str], List[str], List[str]]:
+        """
+        Inspeciona `serial.tools.list_ports.comports()` para:
+          1. Identificar portas REV SPARK MAX (0483:5740) que DEVEM ser ignoradas no fallback.
+          2. Descobrir pontes USB-UART de ESP32 em `/dev/ttyUSB*` ou `/dev/ttyACM*`.
+          3. Formatar descrição legível das portas visíveis para diagnóstico.
+        """
+        sparkmax_ports: Set[str] = set()
+        esp32_usb_candidates: List[str] = []
+        comports_desc: List[str] = []
 
-        candidate_ports = []
-        if self.serial_port:
-            candidate_ports.append(self.serial_port)
+        if not HAS_LIST_PORTS:
+            return sparkmax_ports, esp32_usb_candidates, comports_desc
+
+        try:
+            ports = sorted(serial.tools.list_ports.comports(), key=lambda p: str(p.device))
+        except Exception as exc:
+            comports_desc.append(f'erro_comports={exc}')
+            return sparkmax_ports, esp32_usb_candidates, comports_desc
+
+        for p in ports:
+            dev = str(p.device)
+            vid_str = f'0x{p.vid:04x}' if p.vid is not None else 'None'
+            pid_str = f'0x{p.pid:04x}' if p.pid is not None else 'None'
+            comports_desc.append(f'{dev}(vid={vid_str},pid={pid_str},desc={p.description})')
+
+            if p.vid == SPARKMAX_VID and p.pid == SPARKMAX_PID:
+                sparkmax_ports.add(dev)
+                try:
+                    sparkmax_ports.add(os.path.realpath(dev))
+                except OSError:
+                    pass
+                continue
+
+            is_known_esp32 = (
+                (p.vid, p.pid) in ESP32_USB_UART_IDS
+                or p.vid == ESP32_NATIVE_USB_VID
+            )
+            if is_known_esp32 and dev.startswith(('/dev/ttyUSB', '/dev/ttyACM')):
+                if dev not in esp32_usb_candidates:
+                    esp32_usb_candidates.append(dev)
+
+        return sparkmax_ports, esp32_usb_candidates, comports_desc
+
+    def _is_sparkmax_port(self, port: str, sparkmax_ports: Set[str]) -> bool:
+        if port in sparkmax_ports:
+            return True
+        try:
+            return os.path.realpath(port) in sparkmax_ports
+        except OSError:
+            return False
+
+    def _visible_dev_nodes(self) -> List[str]:
+        patterns = ('/dev/agv_esp32*', '/dev/ttyUSB*', '/dev/ttyACM*', '/dev/serial*')
+        found: Set[str] = set()
+        for pat in patterns:
+            for path in glob.glob(pat):
+                found.add(path)
+        return sorted(found)
+
+    def _build_candidate_ports(
+        self, sparkmax_ports: Set[str], esp32_usb_candidates: List[str]
+    ) -> List[str]:
+        candidates: List[str] = []
+        if self.serial_port and not self._is_sparkmax_port(self.serial_port, sparkmax_ports):
+            candidates.append(self.serial_port)
+
         if self.auto_detect_serial:
             for port in self.fallback_serial_ports:
-                if port and port not in candidate_ports:
-                    candidate_ports.append(port)
+                if (
+                    port
+                    and port not in candidates
+                    and not self._is_sparkmax_port(port, sparkmax_ports)
+                ):
+                    candidates.append(port)
 
-        existing_ports = [port for port in candidate_ports if os.path.exists(port)]
-        if not existing_ports:
-            self.ser = None
-            self.serial_connected = False
-            self.odometry_valid = False
-            if now_ts - self.last_connect_warn_time >= 10.0:
-                self.last_connect_warn_time = now_ts
-                self.get_logger().warn(
-                    f'Nenhuma porta serial do ESP32 encontrada (verificadas: {", ".join(candidate_ports)}). '
-                    'Verifique o cabo USB, alimentação do ESP32 e as regras udev.'
-                )
-            return
+            for port in esp32_usb_candidates:
+                if (
+                    port
+                    and port not in candidates
+                    and not self._is_sparkmax_port(port, sparkmax_ports)
+                ):
+                    candidates.append(port)
 
-        errors = []
-        for port in existing_ports:
-            try:
-                self.ser = serial.Serial(
-                    port=port,
-                    baudrate=self.baud_rate,
-                    timeout=self.serial_timeout
-                )
-                self.active_serial_port = port
-                self.serial_connected = True
-                self.rx_buffer.clear()
-                self.prev_ticks_left = None
-                self.prev_ticks_right = None
-                self.last_connect_warn_time = 0.0
-                if port != self.serial_port:
-                    self.get_logger().info(
-                        f'Conexão serial estabelecida em {port} @ {self.baud_rate} bps! '
-                        f'(via fallback automático; porta primária configurada: {self.serial_port})'
-                    )
-                else:
-                    self.get_logger().info(
-                        f'Conexão serial estabelecida em {port} @ {self.baud_rate} bps!'
-                    )
-                return
-            except Exception as exc:
-                errors.append(f'{port}: {exc}')
+        return candidates
 
-        self.ser = None
-        self.serial_connected = False
-        self.odometry_valid = False
-        if now_ts - self.last_connect_warn_time >= 10.0:
-            self.last_connect_warn_time = now_ts
-            self.get_logger().error(
-                f'Falha ao abrir portas seriais disponíveis ({"; ".join(errors)}). '
-                'Verifique permissões (grupo dialout) ou se a porta está ocupada.'
-            )
+    def _should_log_connect_warn(self, now_mono: float) -> bool:
+        if self.last_connect_warn_time == 0.0 or (now_mono - self.last_connect_warn_time) >= 15.0:
+            self.last_connect_warn_time = now_mono
+            return True
+        return False
 
-    def cmd_vel_callback(self, msg: Twist):
-        self.target_lin_x = msg.linear.x
-        self.target_ang_z = msg.angular.z
-        self.last_cmd_time = self.get_clock().now()
-
-    def reset_emergency_callback(self, request, response):
-        """Envia pacote $RESET para o ESP32 e valida confirmação."""
-        if self.ser is None or not self.ser.is_open:
-            response.success = False
-            response.message = 'Falha: Porta serial desconectada.'
-            return response
-
-        self.tx_seq = (self.tx_seq + 1) % 65536
-        reset_pkt = format_packet(f'RESET,{self.tx_seq}')
-        try:
-            self.ser.write(reset_pkt.encode('ascii'))
-            self.get_logger().info(f'Comando de rearme enviado: {reset_pkt.strip()}')
-            response.success = True
-            response.message = 'Ordem de rearme transmitida ao ESP32.'
-        except Exception as exc:
-            response.success = False
-            response.message = f'Erro no envio: {exc}'
-        return response
-
-    def control_loop(self):
-        now = self.get_clock().now()
-        dt_cmd = (now - self.last_cmd_time).nanoseconds / 1e9
-
-        # Watchdog de comando de software
-        if dt_cmd > self.cmd_vel_timeout:
-            lin_x = 0.0
-            ang_z = 0.0
-        else:
-            lin_x = self.target_lin_x
-            ang_z = self.target_ang_z
-
-        v_left_m_s = lin_x - (ang_z * self.wheel_separation * 0.5)
-        v_right_m_s = lin_x + (ang_z * self.wheel_separation * 0.5)
-
-        w_left_rad_s = v_left_m_s / self.wheel_radius
-        w_right_rad_s = v_right_m_s / self.wheel_radius
-
-        w_left_rad_s = max(-self.max_wheel_rad_s, min(self.max_wheel_rad_s, w_left_rad_s))
-        w_right_rad_s = max(-self.max_wheel_rad_s, min(self.max_wheel_rad_s, w_right_rad_s))
-
-        cmd_left = -w_left_rad_s if self.invert_left_motor else w_left_rad_s
-        cmd_right = -w_right_rad_s if self.invert_right_motor else w_right_rad_s
-
-        # 1. Envio de Comando Serial
-        if self.ser is not None and self.ser.is_open:
-            try:
-                self.ser = serial.Serial(
-                    port=self.serial_port,
-                    baudrate=self.baud_rate,
-                    timeout=self.serial_timeout,
-                    write_timeout=0.05,
-                )
-                self.rx_buffer.clear()
-                self.serial_connected = True
-                self.get_logger().info(f'Conexão serial ESP32 aberta em {self.serial_port}.')
-            except Exception:
+    def _connect_serial(self) -> None:
+        now_mono = time.monotonic()
+        with self._lock:
+            if not HAS_PYSERIAL:
                 self.ser = None
                 self.serial_connected = False
+                self.active_serial_port = ''
                 self.last_safety_state_str = 'DISCONNECTED'
+                if self._should_log_connect_warn(now_mono):
+                    self.get_logger().warn(
+                        'Biblioteca pyserial indisponível; impossível abrir conexão serial com a ESP32.'
+                    )
+                return
+
+            sparkmax_ports, esp32_usb_candidates, comports_desc = self._collect_usb_port_metadata()
+            candidate_ports = self._build_candidate_ports(sparkmax_ports, esp32_usb_candidates)
+            existing_ports = [port for port in candidate_ports if os.path.exists(port)]
+
+            if not existing_ports:
+                self.ser = None
+                self.serial_connected = False
+                self.active_serial_port = ''
+                self.last_safety_state_str = 'DISCONNECTED'
+                if self._should_log_connect_warn(now_mono):
+                    visible_devs = self._visible_dev_nodes()
+                    self.get_logger().warn(
+                        f'Nenhuma porta serial da ESP32 encontrada | '
+                        f'Verificadas={candidate_ports or "nenhuma"} | '
+                        f'Visíveis em /dev={visible_devs or "nenhum"} | '
+                        f'comports={comports_desc or "nenhum"}'
+                    )
+                return
+
+            errors: List[str] = []
+            for port in existing_ports:
+                try:
+                    self.ser = serial.Serial(
+                        port=port,
+                        baudrate=self.baud_rate,
+                        timeout=self.serial_timeout,
+                        write_timeout=0.05,
+                    )
+                    self.rx_buffer.clear()
+                    self.serial_connected = True
+                    self.active_serial_port = port
+                    self.last_connect_warn_time = 0.0
+                    if port != self.serial_port:
+                        self.get_logger().info(
+                            f'Conexão serial ESP32 aberta em {port} @ {self.baud_rate} bps '
+                            f'(fallback automático; porta primária configurada: {self.serial_port}).'
+                        )
+                    else:
+                        self.get_logger().info(
+                            f'Conexão serial ESP32 aberta em {port} @ {self.baud_rate} bps.'
+                        )
+                    return
+                except Exception as exc:
+                    errors.append(f'{port}: {exc}')
+
+            self.ser = None
+            self.serial_connected = False
+            self.active_serial_port = ''
+            self.last_safety_state_str = 'DISCONNECTED'
+            if self._should_log_connect_warn(now_mono):
+                visible_devs = self._visible_dev_nodes()
+                self.get_logger().error(
+                    f'Falha ao abrir portas seriais da ESP32 | '
+                    f'Verificadas={candidate_ports} | '
+                    f'Erros={"; ".join(errors)} | '
+                    f'Visíveis em /dev={visible_devs or "nenhum"} | '
+                    f'comports={comports_desc or "nenhum"}'
+                )
 
     def _close_serial_locked(self) -> None:
         if self.ser is not None:
@@ -354,6 +353,7 @@ class SerialBridgeNode(Node):
                 pass
         self.ser = None
         self.serial_connected = False
+        self.active_serial_port = ''
         self.rx_buffer.clear()
         self.last_safety_state_str = 'DISCONNECTED'
 
@@ -365,17 +365,18 @@ class SerialBridgeNode(Node):
                 response.message = 'Falha: Porta serial da ESP32 desconectada.'
                 return response
 
-        # 3. Publicação de Status de Hardware (5 Hz)
-        status_dict = {
-            'serial_connected': self.serial_connected,
-            'serial_port': self.active_serial_port if self.serial_connected else '',
-            'odometry_valid': self.odometry_valid,
-            'safety_state': self.last_safety_state_str,
-            'crc_errors': self.crc_errors
-        }
-        status_msg = String()
-        status_msg.data = json.dumps(status_dict)
-        self.hw_status_pub.publish(status_msg)
+            self.tx_seq = (self.tx_seq + 1) % 65536
+            reset_pkt = format_packet(f'RESET,{self.tx_seq}')
+            try:
+                self.ser.write(reset_pkt.encode('ascii'))
+                self.get_logger().info(f'Comando de rearme enviado à ESP32: {reset_pkt.strip()}')
+                response.success = True
+                response.message = 'Ordem de rearme ($RESET) transmitida à ESP32.'
+            except Exception as exc:
+                self._close_serial_locked()
+                response.success = False
+                response.message = f'Erro no envio serial à ESP32: {exc}'
+        return response
 
     def _serial_poll_loop(self) -> None:
         now_mono = time.monotonic()

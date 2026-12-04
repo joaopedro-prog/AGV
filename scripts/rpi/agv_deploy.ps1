@@ -110,6 +110,7 @@ if (-not $SkipValidation) {
     }
     $pyFiles += (Join-Path $RepoRoot "scripts\teleop_joy_receiver.py")
     $pyFiles += (Join-Path $RepoRoot "scripts\rpi\agv_beacon.py")
+    $pyFiles += (Join-Path $RepoRoot "scripts\rpi\sparkmax_usb_probe.py")
 
     $localPy = Find-LocalPython
     if ($localPy) {
@@ -271,6 +272,7 @@ tar -czf $CodeTarGz `
     scripts/teleop_joy_receiver.py `
     scripts/rpi/entrypoint_rpi.sh `
     scripts/rpi/agv_beacon.py `
+    scripts/rpi/sparkmax_usb_probe.py `
     scripts/rpi/99-agv-devices.rules
 if ($LASTEXITCODE -ne 0) { throw "Falha ao empacotar codigo." }
 
@@ -299,8 +301,11 @@ if [ -f ~/AGV/scripts/rpi/99-agv-devices.rules ]; then
   if ! cmp -s ~/AGV/scripts/rpi/99-agv-devices.rules /etc/udev/rules.d/99-agv-devices.rules 2>/dev/null; then
     if sudo -n true 2>/dev/null; then
       sudo cp ~/AGV/scripts/rpi/99-agv-devices.rules /etc/udev/rules.d/99-agv-devices.rules
-      sudo udevadm control --reload-rules && sudo udevadm trigger
-      echo "[RPi] Regras udev (/dev/agv_esp32) atualizadas automaticamente!"
+      if [ -d /sys/bus/usb/drivers/gs_usb ]; then
+        sudo modprobe -r gs_usb 2>/dev/null || true
+      fi
+      sudo udevadm control --reload-rules && sudo udevadm trigger --action=add
+      echo "[RPi] Regras udev (/dev/agv_esp32 e SPARK MAX libusb) atualizadas automaticamente!"
     else
       echo "[RPi][AVISO] /etc/udev/rules.d/99-agv-devices.rules ausente ou desatualizado (sudo requer senha)."
       echo "[RPi][DICA]  Execute a opcao [E] no menu_agv.bat (Reconhecer/Diagnosticar ESP32) para aplicar."

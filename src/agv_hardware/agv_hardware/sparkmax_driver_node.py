@@ -20,8 +20,16 @@ Responsabilidades:
 """
 
 from dataclasses import dataclass, field
+import errno
+import glob
 import json
 import math
+import os
+import select
+import shutil
+import socket
+import struct
+import subprocess
 import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -36,11 +44,46 @@ from std_srvs.srv import Trigger
 from tf2_ros import TransformBroadcaster
 
 try:
+    import fcntl
+    HAS_FCNTL = True
+except ImportError:
+    fcntl = None  # type: ignore
+    HAS_FCNTL = False
+
+try:
     import serial
     import serial.tools.list_ports
     HAS_PYSERIAL = True
 except ImportError:
     HAS_PYSERIAL = False
+
+HAS_SOCKETCAN = hasattr(socket, 'AF_CAN') and hasattr(socket, 'CAN_RAW')
+
+_ARPHRD_CAN: int = 280
+_CAN_BITRATE_BPS: int = 1000000
+_IFF_UP: int = 0x1
+_SIOCGIFFLAGS: int = 0x8913
+_RTM_NEWLINK: int = 16
+_NLM_F_REQUEST: int = 0x0001
+_NLM_F_ACK: int = 0x0004
+_NLMSG_ERROR: int = 2
+_IFLA_LINKINFO: int = 18
+_IFLA_INFO_KIND: int = 1
+_IFLA_INFO_DATA: int = 2
+_IFLA_CAN_BITTIMING: int = 1
+
+try:
+    from agv_hardware.sparkmax_libusb import (
+        HAS_LIBUSB,
+        LibUsbSparkMaxTransport,
+        enumerate_sparkmax_usb_devices,
+    )
+except ImportError:
+    from .sparkmax_libusb import (  # type: ignore
+        HAS_LIBUSB,
+        LibUsbSparkMaxTransport,
+        enumerate_sparkmax_usb_devices,
+    )
 
 try:
     from agv_hardware.sparkmax_protocol import (
@@ -48,10 +91,15 @@ try:
         API_PERIODIC_STATUS_1,
         API_PERIODIC_STATUS_2,
         NEO_KT_NM_PER_A,
+        NEO_KV_RPM_PER_V,
+        SOCKETCAN_FRAME_SIZE,
         SPARKMAX_PID,
+        SPARKMAX_PID_CAN,
+        SPARKMAX_PIDS,
         SPARKMAX_VID,
         SparkMaxFrame,
         build_clear_faults_frame,
+        build_duty_cycle_frame,
         build_firmware_query_frame,
         build_get_param_legacy_frame,
         build_identify_frame,
@@ -59,10 +107,12 @@ try:
         build_status_period_frame,
         build_usb_heartbeat_frame,
         build_velocity_frame,
+        convert_serial_burst_to_socketcan,
         decode_frame,
         extract_frames_from_buffer,
         motor_rot_to_wheel_rad,
         motor_rpm_to_wheel_rad_s,
+        unpack_socketcan_frame,
         wheel_rad_s_to_motor_rpm,
     )
 except ImportError:
@@ -71,10 +121,15 @@ except ImportError:
         API_PERIODIC_STATUS_1,
         API_PERIODIC_STATUS_2,
         NEO_KT_NM_PER_A,
+        NEO_KV_RPM_PER_V,
+        SOCKETCAN_FRAME_SIZE,
         SPARKMAX_PID,
+        SPARKMAX_PID_CAN,
+        SPARKMAX_PIDS,
         SPARKMAX_VID,
         SparkMaxFrame,
         build_clear_faults_frame,
+        build_duty_cycle_frame,
         build_firmware_query_frame,
         build_get_param_legacy_frame,
         build_identify_frame,
@@ -82,10 +137,12 @@ except ImportError:
         build_status_period_frame,
         build_usb_heartbeat_frame,
         build_velocity_frame,
+        convert_serial_burst_to_socketcan,
         decode_frame,
         extract_frames_from_buffer,
         motor_rot_to_wheel_rad,
         motor_rpm_to_wheel_rad_s,
+        unpack_socketcan_frame,
         wheel_rad_s_to_motor_rpm,
     )
 
@@ -101,6 +158,13 @@ def _euler_to_quaternion(yaw: float) -> Tuple[float, float, float, float]:
     return (0.0, 0.0, math.sin(half_yaw), math.cos(half_yaw))
 
 
+def _nla_attr(attr_type: int, payload: bytes) -> bytes:
+    """Empacota um atributo Netlink (`struct nlattr` / `rtattr`) alinhado a 4 bytes."""
+    rta_len = 4 + len(payload)
+    pad_len = (4 - (rta_len % 4)) % 4
+    return struct.pack('=HH', rta_len, attr_type) + payload + (b'\x00' * pad_len)
+
+
 @dataclass
 class MotorChannel:
     """Estado completo e telemetria individual de um controlador REV SPARK MAX."""
@@ -109,7 +173,10 @@ class MotorChannel:
     expected_can_id: int
     detected_can_id: int
     port: str = ''
+    transport: str = ''  # 'libusb', 'socketcan' ou 'serial'
     ser: Optional[Any] = None
+    sock: Optional[Any] = None
+    usb_dev: Optional[Any] = None
     rx_buffer: bytearray = field(default_factory=bytearray)
     connected: bool = False
     firmware: str = '24.0.x'
@@ -151,14 +218,34 @@ class MotorChannel:
     last_rx_mono: float = 0.0
     last_status2_mono: float = 0.0
     last_warn_mono: float = 0.0
+    host_i_err: float = 0.0
 
-    def mark_disconnected(self) -> None:
+    def has_transport(self) -> bool:
+        return self.ser is not None or self.sock is not None or self.usb_dev is not None
+
+    def close_transport(self) -> None:
         if self.ser is not None:
             try:
                 self.ser.close()
             except Exception:
                 pass
-        self.ser = None
+            self.ser = None
+        if self.sock is not None:
+            try:
+                self.sock.close()
+            except Exception:
+                pass
+            self.sock = None
+        if self.usb_dev is not None:
+            try:
+                self.usb_dev.close()
+            except Exception:
+                pass
+            self.usb_dev = None
+
+    def mark_disconnected(self) -> None:
+        self.close_transport()
+        self.transport = ''
         self.connected = False
         self.port = ''
         self.rx_buffer.clear()
@@ -177,11 +264,37 @@ class MotorChannel:
 @dataclass
 class _ProbedPort:
     port_name: str
-    ser: Any
+    transport: str  # 'libusb', 'socketcan' ou 'serial'
+    ser: Optional[Any]
+    sock: Optional[Any]
     rx_buffer: bytearray
     discovered_can_id: Optional[int]
     firmware: Optional[str]
     frames: List[SparkMaxFrame]
+    usb_dev: Optional[Any] = None
+
+    def has_transport(self) -> bool:
+        return self.ser is not None or self.sock is not None or self.usb_dev is not None
+
+    def close_transport(self) -> None:
+        if self.ser is not None:
+            try:
+                self.ser.close()
+            except Exception:
+                pass
+            self.ser = None
+        if self.sock is not None:
+            try:
+                self.sock.close()
+            except Exception:
+                pass
+            self.sock = None
+        if self.usb_dev is not None:
+            try:
+                self.usb_dev.close()
+            except Exception:
+                pass
+            self.usb_dev = None
 
 
 class SparkMaxDriverNode(Node):
@@ -207,6 +320,9 @@ class SparkMaxDriverNode(Node):
         self.declare_parameter('invert_left_motor', False)
         self.declare_parameter('invert_right_motor', False)
         self.declare_parameter('pid_slot', 0)
+        self.declare_parameter('control_mode', 'duty_pi')
+        self.declare_parameter('velocity_kp_duty', 0.00012)
+        self.declare_parameter('velocity_ki_duty', 0.00025)
 
         self.declare_parameter('current_limit_a', 40.0)
         self.declare_parameter('warn_temp_c', 55.0)
@@ -234,6 +350,9 @@ class SparkMaxDriverNode(Node):
         self.invert_left_motor: bool = bool(self.get_parameter('invert_left_motor').value)
         self.invert_right_motor: bool = bool(self.get_parameter('invert_right_motor').value)
         self.pid_slot: int = int(self.get_parameter('pid_slot').value)
+        self.control_mode: str = str(self.get_parameter('control_mode').value).strip().lower()
+        self.velocity_kp_duty: float = float(self.get_parameter('velocity_kp_duty').value)
+        self.velocity_ki_duty: float = float(self.get_parameter('velocity_ki_duty').value)
 
         self.current_limit_a: float = float(self.get_parameter('current_limit_a').value)
         self.warn_temp_c: float = float(self.get_parameter('warn_temp_c').value)
@@ -248,6 +367,7 @@ class SparkMaxDriverNode(Node):
         # Lock reentrante para acesso thread-safe às portas seriais e estados
         self._lock = threading.RLock()
         self._stop_event = threading.Event()
+        self._last_probe_errors: Dict[str, str] = {}
 
         self.left = MotorChannel(
             side='left',
@@ -287,6 +407,7 @@ class SparkMaxDriverNode(Node):
         self.last_ext_emergency_mono: float = 0.0
         self._self_emerg_pending: int = 0
         self._last_self_emerg_pub_mono: float = 0.0
+        self._last_discovery_diag_mono: float = 0.0
 
         # Publishers
         self.odom_pub = self.create_publisher(Odometry, '/odom', 10)
@@ -326,11 +447,15 @@ class SparkMaxDriverNode(Node):
             Trigger, '/agv/identify_right_motor', self._identify_right_cb
         )
 
-        if not HAS_PYSERIAL:
+        if not HAS_PYSERIAL and not HAS_LIBUSB and not HAS_SOCKETCAN:
             self.get_logger().error(
-                'pyserial não instalado! Driver USB SPARK MAX não poderá abrir /dev/ttyACM*.'
+                'Nem pyserial, nem libusb-1.0, nem SocketCAN (AF_CAN) disponíveis! Driver SPARK MAX não poderá conectar.'
             )
         else:
+            if not HAS_LIBUSB and not HAS_PYSERIAL:
+                self.get_logger().warn(
+                    'libusb-1.0 e pyserial indisponíveis; tentando apenas SocketCAN.'
+                )
             # Descoberta inicial imediata
             self._discover_and_connect_ports()
 
@@ -355,12 +480,12 @@ class SparkMaxDriverNode(Node):
         )
 
     # ==========================================================================
-    # Descoberta USB-C (`0483:5740`), Sonda de CAN ID e Reconexão Hotplug
+    # Descoberta SocketCAN (`can*` / 0483:a30e) & USB-C Serial (`0483:5740`)
     # ==========================================================================
     def _reconnect_worker(self) -> None:
         last_attempt = time.monotonic()
         while not self._stop_event.wait(0.2):
-            if not self.auto_reconnect or not HAS_PYSERIAL:
+            if not self.auto_reconnect or (not HAS_PYSERIAL and not HAS_LIBUSB and not HAS_SOCKETCAN):
                 continue
             with self._lock:
                 both_ok = self.left.connected and self.right.connected
@@ -374,6 +499,201 @@ class SparkMaxDriverNode(Node):
                 except Exception as exc:
                     self.get_logger().warn(f'Erro na tentativa de reconexão SPARK MAX: {exc}')
 
+    def _find_usb_devices_by_vid_pid(
+        self, vid_hex: str, pid_hex: str
+    ) -> List[Dict[str, Any]]:
+        """Inspeciona `/sys/bus/usb/devices/*/idProduct` buscando dispositivos `vid:pid`."""
+        matches: List[Dict[str, Any]] = []
+        vid_target = vid_hex.lower()
+        pid_target = pid_hex.lower()
+        for prod_path in sorted(glob.glob('/sys/bus/usb/devices/*/idProduct')):
+            dev_dir = os.path.dirname(prod_path)
+            vid_path = os.path.join(dev_dir, 'idVendor')
+            try:
+                with open(prod_path, 'r', encoding='utf-8') as f:
+                    pid_val = f.read().strip().lower()
+                with open(vid_path, 'r', encoding='utf-8') as f:
+                    vid_val = f.read().strip().lower()
+            except OSError:
+                continue
+            if vid_val != vid_target or pid_val != pid_target:
+                continue
+
+            dev_name = os.path.basename(dev_dir)
+            iface_dirs = sorted(glob.glob(os.path.join(dev_dir, f'{dev_name}:*')))
+            unbound = False
+            drivers: List[str] = []
+            for iface_dir in iface_dirs:
+                drv_link = os.path.join(iface_dir, 'driver')
+                if os.path.exists(drv_link):
+                    drivers.append(os.path.basename(os.path.realpath(drv_link)))
+                else:
+                    unbound = True
+            unbound = (len(drivers) == 0)
+            matches.append({
+                'dev_name': dev_name,
+                'dev_dir': dev_dir,
+                'unbound': unbound,
+                'drivers': drivers,
+            })
+        return matches
+
+    def _list_socketcan_interfaces(self) -> List[str]:
+        """Lista interfaces de rede Linux do tipo CAN (`ARPHRD_CAN == 280`)."""
+        ifaces: List[str] = []
+        for net_path in sorted(glob.glob('/sys/class/net/*')):
+            iface = os.path.basename(net_path)
+            type_path = os.path.join(net_path, 'type')
+            try:
+                with open(type_path, 'r', encoding='utf-8') as f:
+                    if int(f.read().strip(), 0) == _ARPHRD_CAN:
+                        ifaces.append(iface)
+            except (OSError, ValueError):
+                continue
+        return ifaces
+
+    def _is_can_interface_down(self, iface: str) -> bool:
+        """Verifica se interface SocketCAN está DOWN via `operstate` ou `SIOCGIFFLAGS` (`IFF_UP`)."""
+        oper_path = f'/sys/class/net/{iface}/operstate'
+        try:
+            with open(oper_path, 'r', encoding='utf-8') as f:
+                if f.read().strip().lower() == 'down':
+                    return True
+        except OSError:
+            pass
+
+        if HAS_FCNTL and hasattr(fcntl, 'ioctl'):
+            try:
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                    ifreq = struct.pack('256s', iface.encode('ascii', errors='ignore')[:15])
+                    res = fcntl.ioctl(s.fileno(), _SIOCGIFFLAGS, ifreq)
+                    flags = struct.unpack('H', res[16:18])[0]
+                    return (flags & _IFF_UP) == 0
+            except OSError:
+                pass
+
+        flags_path = f'/sys/class/net/{iface}/flags'
+        try:
+            with open(flags_path, 'r', encoding='utf-8') as f:
+                flags_val = int(f.read().strip(), 0)
+                return (flags_val & _IFF_UP) == 0
+        except (OSError, ValueError):
+            pass
+
+        return False
+
+    def _get_net_ifindex(self, iface: str) -> int:
+        if hasattr(socket, 'if_nametoindex'):
+            try:
+                return int(socket.if_nametoindex(iface))
+            except OSError:
+                pass
+        with open(f'/sys/class/net/{iface}/ifindex', 'r', encoding='utf-8') as f:
+            return int(f.read().strip(), 0)
+
+    def _send_netlink_newlink(
+        self,
+        nl_sock: socket.socket,
+        seq: int,
+        ifindex: int,
+        ifi_flags: int,
+        ifi_change: int,
+        attrs: bytes = b'',
+    ) -> None:
+        ifinfo = struct.pack('=BBHiII', socket.AF_UNSPEC, 0, 0, ifindex, ifi_flags, ifi_change)
+        total_len = 16 + len(ifinfo) + len(attrs)
+        nlhdr = struct.pack(
+            '=IHHII',
+            total_len,
+            _RTM_NEWLINK,
+            _NLM_F_REQUEST | _NLM_F_ACK,
+            seq,
+            0,
+        )
+        nl_sock.sendall(nlhdr + ifinfo + attrs)
+        resp = nl_sock.recv(4096)
+        if len(resp) >= 20:
+            _, rtype, _, _, _ = struct.unpack_from('=IHHII', resp, 0)
+            if rtype == _NLMSG_ERROR:
+                err = struct.unpack_from('=i', resp, 16)[0]
+                if err < 0:
+                    raise OSError(-err, os.strerror(-err))
+
+    def _netlink_set_can_up(self, iface: str, bitrate: int = _CAN_BITRATE_BPS) -> None:
+        """
+        Configura bitrate CAN (`1000000` bps) e ativa `IFF_UP` via `AF_NETLINK` puro em Python,
+        sem depender de `iproute2` instalado no container.
+        """
+        if not hasattr(socket, 'AF_NETLINK'):
+            raise RuntimeError('AF_NETLINK não suportado neste sistema operacional.')
+        ifindex = self._get_net_ifindex(iface)
+        can_bt = struct.pack('=8I', int(bitrate), 0, 0, 0, 0, 0, 0, 0)
+        attr_bt = _nla_attr(_IFLA_CAN_BITTIMING, can_bt)
+        attr_info_data = _nla_attr(_IFLA_INFO_DATA, attr_bt)
+        attr_info_kind = _nla_attr(_IFLA_INFO_KIND, b'can\x00')
+        attr_linkinfo = _nla_attr(_IFLA_LINKINFO, attr_info_kind + attr_info_data)
+
+        nl_proto = getattr(socket, 'NETLINK_ROUTE', 0)
+        nl_sock = socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, nl_proto)
+        try:
+            nl_sock.settimeout(2.0)
+            nl_sock.bind((0, 0))
+            self._send_netlink_newlink(nl_sock, 1, ifindex, 0, 0, attr_linkinfo)
+            self._send_netlink_newlink(nl_sock, 2, ifindex, _IFF_UP, _IFF_UP, b'')
+        finally:
+            nl_sock.close()
+
+    def _bring_can_interface_up(self, iface: str, bitrate: int = _CAN_BITRATE_BPS) -> None:
+        ip_bin = shutil.which('ip')
+        if ip_bin:
+            try:
+                res = subprocess.run(
+                    [ip_bin, 'link', 'set', iface, 'up', 'type', 'can', 'bitrate', str(bitrate)],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    timeout=3.0,
+                )
+                if res.returncode == 0:
+                    return
+            except Exception:
+                pass
+        self._netlink_set_can_up(iface, bitrate)
+
+    def _ensure_socketcan_ready(self) -> None:
+        """
+        Prepara interfaces SocketCAN `gs_usb` (`0483:a30e`) no Linux:
+          1. Se houver dispositivo USB `0483:a30e` sem driver e `gs_usb/new_id` existir,
+             registra `"0483 a30e ff\\n"` (melhor esforço).
+          2. Para toda interface `can*` (`ARPHRD_CAN == 280`) que esteja DOWN,
+             sobe a `1000000` bps via `ip` ou fallback `AF_NETLINK`.
+        """
+        usb_can_devs = self._find_usb_devices_by_vid_pid('0483', 'a30e')
+        new_id_path = '/sys/bus/usb/drivers/gs_usb/new_id'
+        if any(d['unbound'] for d in usb_can_devs) and os.path.exists(new_id_path):
+            try:
+                with open(new_id_path, 'w', encoding='utf-8') as f:
+                    f.write('0483 a30e ff\n')
+                time.sleep(0.1)
+            except (FileExistsError, OSError):
+                pass
+
+        for iface in self._list_socketcan_interfaces():
+            if not iface.startswith('can'):
+                continue
+            if self._is_can_interface_down(iface):
+                try:
+                    self._bring_can_interface_up(iface, _CAN_BITRATE_BPS)
+                    self.get_logger().info(
+                        f'Interface SocketCAN {iface} configurada para {_CAN_BITRATE_BPS} bps e ativada (UP).'
+                    )
+                except Exception as exc:
+                    now_mono = time.monotonic()
+                    if (now_mono - self._last_discovery_diag_mono) >= 15.0:
+                        self.get_logger().warn(
+                            f'Falha ao ativar interface SocketCAN {iface} a {_CAN_BITRATE_BPS} bps: {exc}'
+                        )
+
     def _list_candidate_ports(self, already_open: set) -> List[str]:
         candidates: List[str] = []
 
@@ -383,27 +703,155 @@ class SparkMaxDriverNode(Node):
                 if cfg_port not in candidates:
                     candidates.append(cfg_port)
 
-        # Descoberta automática por VID:PID oficial STMicroelectronics CDC-ACM (0483:5740)
-        try:
-            usb_ports = sorted(
-                serial.tools.list_ports.comports(),
-                key=lambda p: str(p.device),
-            )
-            for p in usb_ports:
-                if p.vid == SPARKMAX_VID and p.pid == SPARKMAX_PID:
-                    if p.device not in already_open and p.device not in candidates:
-                        candidates.append(p.device)
-        except Exception as exc:
-            self.get_logger().warn(f'Falha ao enumerar portas USB: {exc}')
+        # Descoberta direta libusb-1.0 para SPARK MAX (0483:a30e)
+        if HAS_LIBUSB:
+            try:
+                for usb_port in enumerate_sparkmax_usb_devices(SPARKMAX_VID, SPARKMAX_PID_CAN):
+                    if usb_port not in already_open and usb_port not in candidates:
+                        candidates.append(usb_port)
+            except Exception as exc:
+                self.get_logger().warn(f'Falha ao enumerar dispositivos libusb (0483:a30e): {exc}')
+
+        # Descoberta automática serial USB (0483:5740)
+        if HAS_PYSERIAL:
+            try:
+                usb_ports = sorted(
+                    serial.tools.list_ports.comports(),
+                    key=lambda p: str(p.device),
+                )
+                for p in usb_ports:
+                    if p.vid == SPARKMAX_VID and p.pid in SPARKMAX_PIDS:
+                        if p.device not in already_open and p.device not in candidates:
+                            candidates.append(p.device)
+            except Exception as exc:
+                self.get_logger().warn(f'Falha ao enumerar portas USB: {exc}')
 
         return candidates
 
-    def _probe_single_port(self, port_name: str) -> Optional[_ProbedPort]:
-        """
-        Abre `port_name` e escuta por até ~150 ms os quadros Periodic Status
-        para extrair o `CAN ID` (`header_u32 & 0x3F`) e versão de firmware (`0x098`).
-        Não envia Heartbeat habilitador durante a sonda (motor permanece seguro).
-        """
+    def _is_socketcan_port(self, port_name: str) -> bool:
+        if port_name.startswith('/'):
+            return False
+        if port_name.startswith(('can', 'vcan', 'slcan')):
+            return True
+        return port_name in self._list_socketcan_interfaces()
+
+    def _inspect_probed_frame(
+        self,
+        frm: SparkMaxFrame,
+        discovered_can_id: Optional[int],
+        discovered_fw: Optional[str],
+    ) -> Tuple[Optional[int], Optional[str]]:
+        if API_PERIODIC_STATUS_0 <= frm.api_10bit <= 0x067:
+            discovered_can_id = frm.device_id
+        try:
+            decoded = decode_frame(frm)
+        except ValueError:
+            decoded = None
+        if decoded is not None:
+            if decoded['type'] == 'firmware' and decoded.get('firmware'):
+                discovered_fw = str(decoded['firmware'])
+                if discovered_can_id is None and frm.device_id > 0:
+                    discovered_can_id = frm.device_id
+            elif decoded['type'] == 'param_legacy' and discovered_can_id is None:
+                discovered_can_id = int(decoded['value_u32']) & 0x3F
+        return discovered_can_id, discovered_fw
+
+    def _build_probe_burst(self) -> bytes:
+        return (
+            build_usb_heartbeat_frame(enable=False, device_id=0)
+            + build_firmware_query_frame(0)
+        )
+
+    def _probe_socketcan_port(self, iface: str) -> Optional[_ProbedPort]:
+        if not HAS_SOCKETCAN:
+            self._last_probe_errors[iface] = 'HAS_SOCKETCAN=False'
+            return None
+        try:
+            sock = socket.socket(socket.AF_CAN, socket.SOCK_RAW, socket.CAN_RAW)
+        except Exception as exc:
+            self._last_probe_errors[iface] = f'socket(): {type(exc).__name__}: {exc}'
+            return None
+
+        collected_frames: List[SparkMaxFrame] = []
+        raw_rx_count = 0
+        discovered_can_id: Optional[int] = None
+        discovered_fw: Optional[str] = None
+
+        try:
+            if hasattr(sock, 'settimeout'):
+                sock.settimeout(0.02)
+            sock.bind((iface,))
+            for can_frame in convert_serial_burst_to_socketcan(self._build_probe_burst()):
+                try:
+                    sock.sendall(can_frame)
+                except BlockingIOError:
+                    break
+                except OSError as exc:
+                    if exc.errno in (errno.EAGAIN, errno.EWOULDBLOCK, errno.ENOBUFS):
+                        break
+                    raise
+
+            deadline = time.monotonic() + 0.500
+            while time.monotonic() < deadline:
+                try:
+                    raw = sock.recv(SOCKETCAN_FRAME_SIZE)
+                except (socket.timeout, TimeoutError):
+                    continue
+                except BlockingIOError:
+                    time.sleep(0.002)
+                    continue
+                except OSError as exc:
+                    if exc.errno in (errno.EAGAIN, errno.EWOULDBLOCK):
+                        time.sleep(0.002)
+                        continue
+                    raise
+                if not raw:
+                    continue
+                raw_rx_count += 1
+                frm = unpack_socketcan_frame(raw)
+                if frm is None:
+                    continue
+                collected_frames.append(frm)
+                discovered_can_id, discovered_fw = self._inspect_probed_frame(
+                    frm, discovered_can_id, discovered_fw
+                )
+                if discovered_can_id is not None and discovered_fw is not None:
+                    break
+        except Exception as exc:
+            self._last_probe_errors[iface] = f'{type(exc).__name__}: {exc}'
+            try:
+                sock.close()
+            except Exception:
+                pass
+            return None
+
+        if not collected_frames and discovered_can_id is None:
+            self._last_probe_errors[iface] = (
+                f'0 quadros validos em 500 ms (raw_rx={raw_rx_count})'
+            )
+            try:
+                sock.close()
+            except Exception:
+                pass
+            return None
+
+        sock.setblocking(False)
+        self._last_probe_errors.pop(iface, None)
+
+        return _ProbedPort(
+            port_name=iface,
+            transport='socketcan',
+            ser=None,
+            sock=sock,
+            rx_buffer=bytearray(),
+            discovered_can_id=discovered_can_id,
+            firmware=discovered_fw,
+            frames=collected_frames,
+        )
+
+    def _probe_serial_port(self, port_name: str) -> Optional[_ProbedPort]:
+        if not HAS_PYSERIAL:
+            return None
         try:
             ser = serial.Serial(
                 port=port_name,
@@ -421,14 +869,7 @@ class SparkMaxDriverNode(Node):
 
         try:
             ser.reset_input_buffer()
-            probe_burst = (
-                build_status_period_frame(0, 10, 0)
-                + build_status_period_frame(1, 20, 0)
-                + build_status_period_frame(2, 20, 0)
-                + build_firmware_query_frame(0)
-                + build_get_param_legacy_frame(0, 0)
-            )
-            ser.write(probe_burst)
+            ser.write(self._build_probe_burst())
 
             deadline = time.monotonic() + 0.150
             while time.monotonic() < deadline:
@@ -439,18 +880,9 @@ class SparkMaxDriverNode(Node):
                     frames, _ = extract_frames_from_buffer(rx_buf)
                     for frm in frames:
                         collected_frames.append(frm)
-                        # Método primário ultra-confiável: device_id de qualquer Periodic Status
-                        if API_PERIODIC_STATUS_0 <= frm.api_10bit <= 0x067:
-                            discovered_can_id = frm.device_id
-                        decoded = decode_frame(frm)
-                        if decoded is not None:
-                            if decoded['type'] == 'firmware' and decoded.get('firmware'):
-                                discovered_fw = str(decoded['firmware'])
-                                if discovered_can_id is None and frm.device_id > 0:
-                                    discovered_can_id = frm.device_id
-                            elif decoded['type'] == 'param_legacy' and discovered_can_id is None:
-                                cand_id = int(decoded['value_u32']) & 0x3F
-                                discovered_can_id = cand_id
+                        discovered_can_id, discovered_fw = self._inspect_probed_frame(
+                            frm, discovered_can_id, discovered_fw
+                        )
                     if discovered_can_id is not None and discovered_fw is not None:
                         break
                 else:
@@ -462,18 +894,138 @@ class SparkMaxDriverNode(Node):
                 pass
             return None
 
+        if not collected_frames and discovered_can_id is None:
+            try:
+                ser.close()
+            except Exception:
+                pass
+            return None
+
         return _ProbedPort(
             port_name=port_name,
+            transport='serial',
             ser=ser,
+            sock=None,
             rx_buffer=rx_buf,
             discovered_can_id=discovered_can_id,
             firmware=discovered_fw,
             frames=collected_frames,
         )
 
+    def _probe_libusb_port(self, port_name: str) -> Optional[_ProbedPort]:
+        if not HAS_LIBUSB:
+            self._last_probe_errors[port_name] = 'HAS_LIBUSB=False'
+            return None
+        try:
+            usb_dev = LibUsbSparkMaxTransport(port_name)
+        except Exception as exc:
+            self._last_probe_errors[port_name] = f'libusb open: {type(exc).__name__}: {exc}'
+            return None
+
+        collected_frames: List[SparkMaxFrame] = []
+        discovered_can_id: Optional[int] = None
+        discovered_fw: Optional[str] = None
+
+        try:
+            usb_dev.write_12b_burst(self._build_probe_burst())
+
+            deadline = time.monotonic() + 0.300
+            while time.monotonic() < deadline:
+                frames = usb_dev.drain_frames()
+                if frames:
+                    for frm in frames:
+                        collected_frames.append(frm)
+                        discovered_can_id, discovered_fw = self._inspect_probed_frame(
+                            frm, discovered_can_id, discovered_fw
+                        )
+                    if discovered_can_id is not None and discovered_fw is not None:
+                        break
+                else:
+                    time.sleep(0.005)
+        except Exception as exc:
+            self._last_probe_errors[port_name] = f'{type(exc).__name__}: {exc}'
+            try:
+                usb_dev.close()
+            except Exception:
+                pass
+            return None
+
+        if not collected_frames:
+            self._last_probe_errors[port_name] = '0 quadros validos em 300 ms (libusb)'
+            try:
+                usb_dev.close()
+            except Exception:
+                pass
+            return None
+
+        self._last_probe_errors.pop(port_name, None)
+        return _ProbedPort(
+            port_name=port_name,
+            transport='libusb',
+            ser=None,
+            sock=None,
+            usb_dev=usb_dev,
+            rx_buffer=bytearray(),
+            discovered_can_id=discovered_can_id,
+            firmware=discovered_fw,
+            frames=collected_frames,
+        )
+
+    def _probe_single_port(self, port_name: str) -> Optional[_ProbedPort]:
+        """
+        Abre `port_name` (`usb:<bus>:<addr>` via libusb, SocketCAN `can*` ou serial `/dev/ttyACM*`)
+        e escuta os quadros Periodic Status para extrair `CAN ID` e firmware (`0x098`).
+        Não envia Heartbeat habilitador durante a sonda (motor permanece seguro).
+        """
+        if port_name.startswith('usb:'):
+            return self._probe_libusb_port(port_name)
+        if self._is_socketcan_port(port_name):
+            return self._probe_socketcan_port(port_name)
+        return self._probe_serial_port(port_name)
+
+    def _warn_tx_backpressure(self, channel: MotorChannel, exc: Exception) -> None:
+        now_mono = time.monotonic()
+        if (now_mono - channel.last_warn_mono) > 2.0:
+            channel.last_warn_mono = now_mono
+            self.get_logger().warn(
+                f'Backpressure transitório TX SocketCAN em {channel.side.upper()} ({channel.port}): {exc}'
+            )
+
+    def _write_channel_frames(self, channel: MotorChannel, raw_12b_burst: bytes) -> bool:
+        """Envia burst de quadros (múltiplo de 12B) pelo transporte ativo (`libusb`, `socketcan` ou `serial`)."""
+        if not channel.connected:
+            return False
+        if channel.transport == 'libusb':
+            if channel.usb_dev is None:
+                return False
+            channel.usb_dev.write_12b_burst(raw_12b_burst)
+            return True
+        if channel.transport == 'socketcan':
+            if channel.sock is None:
+                return False
+            for can_frame in convert_serial_burst_to_socketcan(raw_12b_burst):
+                try:
+                    channel.sock.sendall(can_frame)
+                except BlockingIOError as exc:
+                    self._warn_tx_backpressure(channel, exc)
+                    return False
+                except OSError as exc:
+                    if exc.errno in (errno.EAGAIN, errno.EWOULDBLOCK, errno.ENOBUFS):
+                        self._warn_tx_backpressure(channel, exc)
+                        return False
+                    raise
+            return True
+        if channel.ser is not None:
+            channel.ser.write(raw_12b_burst)
+            return True
+        return False
+
     def _attach_probed_port(self, channel: MotorChannel, probed: _ProbedPort, fallback_used: bool) -> None:
         cid = probed.discovered_can_id if probed.discovered_can_id is not None else channel.expected_can_id
+        channel.transport = probed.transport
         channel.ser = probed.ser
+        channel.sock = probed.sock
+        channel.usb_dev = probed.usb_dev
         channel.port = probed.port_name
         channel.rx_buffer = probed.rx_buffer
         channel.detected_can_id = cid
@@ -482,11 +1034,12 @@ class SparkMaxDriverNode(Node):
             channel.firmware = probed.firmware
         channel.prev_position_rot = None
         channel.has_position_rx = False
-        channel.last_rx_mono = time.monotonic()
+        channel.last_rx_mono = 0.0
 
-        # Aplica quadros iniciais coletados durante a sonda
+        # Aplica quadros iniciais coletados durante a sonda (atualiza last_rx_mono somente com status real)
+        now_mono = time.monotonic()
         for frm in probed.frames:
-            self._apply_frame_to_channel(channel, frm, channel.last_rx_mono)
+            self._apply_frame_to_channel(channel, frm, now_mono)
         if channel.has_position_rx:
             channel.prev_position_rot = channel.position_rot
 
@@ -498,22 +1051,94 @@ class SparkMaxDriverNode(Node):
                 + build_status_period_frame(2, 20, device_id=cid)
                 + build_firmware_query_frame(device_id=cid)
             )
-            channel.ser.write(cfg_burst)
+            self._write_channel_frames(channel, cfg_burst)
         except Exception:
             pass
 
         if fallback_used:
             self.get_logger().warn(
-                f'SPARK MAX em {probed.port_name} reportou CAN ID={probed.discovered_can_id} '
+                f'SPARK MAX ({probed.transport}) em {probed.port_name} reportou CAN ID={probed.discovered_can_id} '
                 f'(esperado Left={self.left_can_id}, Right={self.right_can_id}). '
                 f'Fallback determinístico ordenado -> {channel.side.upper()}. '
                 f'Recomenda-se gravar CAN IDs 1 e 2 distintos via REV Hardware Client!'
             )
         else:
             self.get_logger().info(
-                f'SPARK MAX {channel.side.upper()} conectado em {probed.port_name} '
+                f'SPARK MAX {channel.side.upper()} conectado em {probed.port_name} ({probed.transport}) '
                 f'| CAN ID={cid} | FW={channel.firmware}'
             )
+
+    def _log_discovery_diagnostic(self, reason: str, candidates: List[str]) -> None:
+        now_mono = time.monotonic()
+        with self._lock:
+            if self.left.connected and self.right.connected:
+                return
+            if (
+                self._last_discovery_diag_mono > 0.0
+                and (now_mono - self._last_discovery_diag_mono) < 15.0
+            ):
+                return
+            self._last_discovery_diag_mono = now_mono
+            left_status = f'OK({self.left.port})' if self.left.connected else 'OFFLINE'
+            right_status = f'OK({self.right.port})' if self.right.connected else 'OFFLINE'
+
+        can_net_status: List[str] = []
+        for net_path in sorted(glob.glob('/sys/class/net/can*')):
+            iface = os.path.basename(net_path)
+            oper = '?'
+            flags_str = '?'
+            try:
+                with open(os.path.join(net_path, 'operstate'), 'r', encoding='utf-8') as f:
+                    oper = f.read().strip()
+            except OSError:
+                pass
+            try:
+                with open(os.path.join(net_path, 'flags'), 'r', encoding='utf-8') as f:
+                    flags_str = f.read().strip()
+            except OSError:
+                pass
+            can_net_status.append(f'{iface}(operstate={oper},flags={flags_str})')
+
+        usb_a30e = self._find_usb_devices_by_vid_pid('0483', 'a30e')
+        usb_a30e_desc = [
+            f"{d['dev_name']}(drivers={d['drivers'] or ['NONE']},unbound={d['unbound']})"
+            for d in usb_a30e
+        ]
+        gs_usb_loaded = os.path.isdir('/sys/bus/usb/drivers/gs_usb')
+
+        acm_devs = sorted(glob.glob('/dev/ttyACM*'))
+        usb_devs = sorted(glob.glob('/dev/ttyUSB*'))
+        comports_desc: List[str] = []
+        if HAS_PYSERIAL:
+            try:
+                for p in sorted(serial.tools.list_ports.comports(), key=lambda item: str(item.device)):
+                    vid_str = f'0x{p.vid:04x}' if p.vid is not None else 'None'
+                    pid_str = f'0x{p.pid:04x}' if p.pid is not None else 'None'
+                    comports_desc.append(
+                        f'{p.device}(vid={vid_str},pid={pid_str},desc={p.description})'
+                    )
+            except Exception as exc:
+                comports_desc.append(f'erro_comports={exc}')
+
+        libusb_devs = (
+            enumerate_sparkmax_usb_devices(SPARKMAX_VID, SPARKMAX_PID_CAN)
+            if HAS_LIBUSB
+            else []
+        )
+
+        self.get_logger().warn(
+            f'{reason} | Estado=[L:{left_status}, R:{right_status}] | '
+            f'Candidatas={candidates or "nenhuma"} | '
+            f'ProbeErrors={self._last_probe_errors or "nenhum"} | '
+            f'HAS_LIBUSB={HAS_LIBUSB} | '
+            f'libusb_0483:a30e={libusb_devs or "nenhum"} | '
+            f'/sys/class/net/can*={can_net_status or "nenhuma"} | '
+            f'USB_0483:a30e={usb_a30e_desc or "nenhum"} | '
+            f'gs_usb_driver={gs_usb_loaded} | '
+            f'/dev/ttyACM*={acm_devs or "nenhum"} | '
+            f'/dev/ttyUSB*={usb_devs or "nenhum"} | '
+            f'comports={comports_desc or "nenhum"}'
+        )
 
     def _discover_and_connect_ports(self) -> None:
         with self._lock:
@@ -527,6 +1152,10 @@ class SparkMaxDriverNode(Node):
 
         candidates = self._list_candidate_ports(already_open)
         if not candidates:
+            self._log_discovery_diagnostic(
+                reason='Nenhum SPARK MAX (SocketCAN can* / 0483:a30e ou USB-Serial 0483:5740) encontrado.',
+                candidates=[],
+            )
             return
 
         probed_list: List[_ProbedPort] = []
@@ -536,6 +1165,10 @@ class SparkMaxDriverNode(Node):
                 probed_list.append(probed)
 
         if not probed_list:
+            self._log_discovery_diagnostic(
+                reason=f'Sonda SPARK MAX falhou em todas as portas candidatas ({", ".join(candidates)}).',
+                candidates=candidates,
+            )
             return
 
         with self._lock:
@@ -596,10 +1229,18 @@ class SparkMaxDriverNode(Node):
                 elif not self.right.connected and self.right_serial_port.lower() in ('', 'auto'):
                     self._attach_probed_port(self.right, p, fallback_used=True)
                 else:
-                    try:
-                        p.ser.close()
-                    except Exception:
-                        pass
+                    p.close_transport()
+
+            both_connected = self.left.connected and self.right.connected
+
+        if not both_connected and len(probed_list) < len(candidates):
+            failed_ports = [
+                c for c in candidates if all(p.port_name != c for p in probed_list)
+            ]
+            self._log_discovery_diagnostic(
+                reason=f'Sonda SPARK MAX falhou parcialmente nas portas ({", ".join(failed_ports)}).',
+                candidates=candidates,
+            )
 
     # ==========================================================================
     # Callbacks de Comandos, Segurança ESP32 e Serviços ROS 2
@@ -653,14 +1294,13 @@ class SparkMaxDriverNode(Node):
         self.emergency_pub.publish(Twist())
 
     def _send_one_shot_to_channel(self, channel: MotorChannel, frame: bytes) -> bool:
-        if not channel.connected or channel.ser is None:
+        if not channel.connected or not channel.has_transport():
             return False
         try:
-            channel.ser.write(frame)
-            return True
+            return self._write_channel_frames(channel, frame)
         except Exception as exc:
             self.get_logger().error(
-                f'Falha de escrita USB no motor {channel.side.upper()} ({channel.port}): {exc}'
+                f'Falha de escrita ({channel.transport or "usb"}) no motor {channel.side.upper()} ({channel.port}): {exc}'
             )
             channel.mark_disconnected()
             return False
@@ -758,7 +1398,10 @@ class SparkMaxDriverNode(Node):
     # Leitura Serial Binária de 12 Bytes e Decodificação de Telemetria
     # ==========================================================================
     def _apply_frame_to_channel(self, channel: MotorChannel, frm: SparkMaxFrame, now_mono: float) -> None:
-        decoded = decode_frame(frm)
+        try:
+            decoded = decode_frame(frm)
+        except ValueError:
+            return
         if decoded is None:
             return
 
@@ -830,7 +1473,46 @@ class SparkMaxDriverNode(Node):
 
     def _poll_channel_rx(self, channel: MotorChannel, now_mono: float) -> None:
         channel.position_updated_cycle = False
-        if not channel.connected or channel.ser is None:
+        if not channel.connected:
+            return
+        if channel.transport == 'libusb':
+            if channel.usb_dev is None:
+                return
+            try:
+                for frm in channel.usb_dev.drain_frames():
+                    self._apply_frame_to_channel(channel, frm, now_mono)
+            except Exception as exc:
+                self.get_logger().error(
+                    f'Perda de conexão libusb no SPARK MAX {channel.side.upper()} ({channel.port}): {exc}'
+                )
+                channel.mark_disconnected()
+            return
+        if channel.transport == 'socketcan':
+            if channel.sock is None:
+                return
+            try:
+                while True:
+                    try:
+                        raw = channel.sock.recv(SOCKETCAN_FRAME_SIZE)
+                    except BlockingIOError:
+                        break
+                    except OSError as exc:
+                        if exc.errno in (errno.EAGAIN, errno.EWOULDBLOCK):
+                            break
+                        raise
+                    if not raw:
+                        raise ConnectionResetError('SocketCAN fechado (EOF).')
+                    frm = unpack_socketcan_frame(raw)
+                    if frm is not None:
+                        self._apply_frame_to_channel(channel, frm, now_mono)
+            except Exception as exc:
+                self.get_logger().error(
+                    f'Perda de conexão SocketCAN no SPARK MAX {channel.side.upper()} ({channel.port}): {exc}'
+                )
+                channel.mark_disconnected()
+            return
+
+        if channel.ser is None:
             return
         try:
             waiting = channel.ser.in_waiting
@@ -947,35 +1629,60 @@ class SparkMaxDriverNode(Node):
                 self._update_and_publish_odometry(now_ros, now_mono)
 
     def _transmit_estop_disable(self, channel: MotorChannel) -> None:
-        """Força 0.0 RPM e suspende Heartbeat habilitador para entrada imediata em freio/proteção."""
-        if not channel.connected or channel.ser is None:
+        """Força 0.0 RPM/Duty e suspende Heartbeat habilitador para entrada imediata em freio/proteção."""
+        channel.host_i_err = 0.0
+        if not channel.connected or not channel.has_transport():
             return
         cid = channel.detected_can_id
         pkt = (
-            build_velocity_frame(0.0, device_id=cid, pid_slot=self.pid_slot)
+            build_duty_cycle_frame(0.0, device_id=cid)
+            + build_velocity_frame(0.0, device_id=cid, pid_slot=self.pid_slot)
             + build_usb_heartbeat_frame(enable=False, device_id=cid)
             + build_nonrio_heartbeat_frame(enabled_mask=0x00)
         )
         try:
-            channel.ser.write(pkt)
+            self._write_channel_frames(channel, pkt)
         except Exception as exc:
             self.get_logger().error(
                 f'Erro ao enviar bloqueio E-Stop ao SPARK MAX {channel.side.upper()}: {exc}'
             )
             channel.mark_disconnected()
 
+    def _compute_duty_pi_setpoint(self, channel: MotorChannel) -> float:
+        """Controlador Feedforward + PI de velocidade em malha fechada a 50 Hz (independe de Flash PID)."""
+        if abs(channel.target_rpm) < 1.0:
+            channel.host_i_err = 0.0
+            return 0.0
+        vbus = max(channel.bus_voltage_v, 10.5)
+        free_speed_rpm = NEO_KV_RPM_PER_V * vbus
+        ff_duty = channel.target_rpm / free_speed_rpm
+        err_rpm = channel.target_rpm - channel.actual_rpm
+        channel.host_i_err = max(
+            -1000.0, min(1000.0, channel.host_i_err + err_rpm * 0.02)
+        )
+        i_term = max(-0.25, min(0.25, self.velocity_ki_duty * channel.host_i_err))
+        duty = ff_duty + (self.velocity_kp_duty * err_rpm) + i_term
+        return max(-1.0, min(1.0, duty))
+
     def _transmit_active_setpoint(self, channel: MotorChannel) -> None:
-        """Transmite Heartbeat habilitador + Velocity Setpoint (RPM) a 50 Hz."""
-        if not channel.connected or channel.ser is None:
+        """Transmite Heartbeat habilitador + Setpoint (Duty PI ou Velocity PID) a 50 Hz."""
+        if not channel.connected or not channel.has_transport():
             return
         cid = channel.detected_can_id
+        if self.control_mode == 'velocity':
+            setpoint_frame = build_velocity_frame(
+                channel.target_rpm, device_id=cid, pid_slot=self.pid_slot
+            )
+        else:
+            duty = self._compute_duty_pi_setpoint(channel)
+            setpoint_frame = build_duty_cycle_frame(duty, device_id=cid)
         pkt = (
             build_usb_heartbeat_frame(enable=True, device_id=cid)
             + build_nonrio_heartbeat_frame(enabled_mask=0xFF)
-            + build_velocity_frame(channel.target_rpm, device_id=cid, pid_slot=self.pid_slot)
+            + setpoint_frame
         )
         try:
-            channel.ser.write(pkt)
+            self._write_channel_frames(channel, pkt)
         except Exception as exc:
             self.get_logger().error(
                 f'Erro ao transmitir setpoint ao SPARK MAX {channel.side.upper()}: {exc}'
@@ -1219,15 +1926,16 @@ class SparkMaxDriverNode(Node):
             self._reconnect_thread.join(timeout=0.5)
         with self._lock:
             for ch in (self.left, self.right):
-                if ch.connected and ch.ser is not None:
+                if ch.connected and ch.has_transport():
                     try:
                         stop_pkt = (
                             build_velocity_frame(0.0, device_id=ch.detected_can_id, pid_slot=self.pid_slot)
                             + build_usb_heartbeat_frame(enable=False, device_id=ch.detected_can_id)
                             + build_nonrio_heartbeat_frame(enabled_mask=0x00)
                         )
-                        ch.ser.write(stop_pkt)
-                        ch.ser.flush()
+                        self._write_channel_frames(ch, stop_pkt)
+                        if ch.ser is not None:
+                            ch.ser.flush()
                     except Exception:
                         pass
                 ch.mark_disconnected()

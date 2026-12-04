@@ -101,27 +101,41 @@ echo "  DIAGNOSTICO ESP32 (USB / SERIAL / UDEV / TELEMETRIA) — $(hostname)"
 echo "======================================================================"
 
 echo ""
-echo "[1/6] Dispositivos USB (lsusb) e Portas Seriais:"
+echo "[1/6] Dispositivos USB (lsusb), Portas Seriais e Interfaces CAN:"
 echo "----------------------------------------------------------------------"
 if command -v lsusb >/dev/null 2>&1; then
-  lsusb | grep -iE 'cp210|silicon|ch34|ch910|wch|qinheng|ftdi|serial|uart|esp|jtag' || lsusb
+  lsusb | grep -iE 'cp210|silicon|ch34|ch910|wch|qinheng|ftdi|serial|uart|esp|jtag|0483:a30e|0483:5740|stmicroelectronics|rev' || lsusb
 else
   echo "  (lsusb nao instalado)"
 fi
 echo ""
-echo "  Portas encontradas:"
+echo "  Portas seriais encontradas:"
 ls -la /dev/ttyUSB* /dev/ttyACM* /dev/agv_esp32* /dev/serial* /dev/serial/by-id/* 2>/dev/null || echo "  (Nenhuma porta /dev/ttyUSB*, /dev/ttyACM* ou /dev/agv_esp32 encontrada)"
+echo ""
+echo "  Interfaces CAN (SocketCAN / gs_usb):"
+if command -v ip >/dev/null 2>&1; then
+  CAN_LINKS=$(ip -br link show type can 2>/dev/null || true)
+  if [ -n "$CAN_LINKS" ]; then
+    echo "$CAN_LINKS"
+  else
+    echo "  (Nenhuma interface CAN detectada via ip link)"
+  fi
+elif ls -d /sys/class/net/can* >/dev/null 2>&1; then
+  ls -d /sys/class/net/can*
+else
+  echo "  (Nenhuma interface /sys/class/net/can* encontrada)"
+fi
 
 echo ""
-echo "[2/6] Logs do Kernel (dmesg — USB-Serial / brltty):"
+echo "[2/6] Logs do Kernel (dmesg — USB-Serial / gs_usb / brltty):"
 echo "----------------------------------------------------------------------"
 DMESG_OUT=""
 if dmesg >/dev/null 2>&1; then
-  DMESG_OUT=$(dmesg | grep -iE 'cp210|ch34|ch910|ftdi|ttyUSB|ttyACM|brltty' | tail -n 15 || true)
+  DMESG_OUT=$(dmesg | grep -iE 'cp210|ch34|ch910|ftdi|ttyUSB|ttyACM|gs_usb|can0|can1|brltty' | tail -n 15 || true)
 elif sudo -n dmesg >/dev/null 2>&1; then
-  DMESG_OUT=$(sudo -n dmesg | grep -iE 'cp210|ch34|ch910|ftdi|ttyUSB|ttyACM|brltty' | tail -n 15 || true)
+  DMESG_OUT=$(sudo -n dmesg | grep -iE 'cp210|ch34|ch910|ftdi|ttyUSB|ttyACM|gs_usb|can0|can1|brltty' | tail -n 15 || true)
 elif command -v journalctl >/dev/null 2>&1; then
-  DMESG_OUT=$(journalctl -k --no-pager 2>/dev/null | grep -iE 'cp210|ch34|ch910|ftdi|ttyUSB|ttyACM|brltty' | tail -n 15 || true)
+  DMESG_OUT=$(journalctl -k --no-pager 2>/dev/null | grep -iE 'cp210|ch34|ch910|ftdi|ttyUSB|ttyACM|gs_usb|can0|can1|brltty' | tail -n 15 || true)
 else
   DMESG_OUT="[AVISO] dmesg exige permissao sudo nesta distro."
 fi
@@ -206,10 +220,16 @@ case "$ANS" in
       sudo usermod -aG dialout "$USER"
       echo "  [OK] Usuario '$USER' adicionado ao grupo 'dialout' (valera no proximo login)."
     fi
+    if [ -f /etc/modules ] && grep -q '^gs_usb$' /etc/modules 2>/dev/null; then
+      sudo sed -i '/^gs_usb$/d' /etc/modules 2>/dev/null || true
+    fi
+    if [ -d /sys/bus/usb/drivers/gs_usb ]; then
+      sudo modprobe -r gs_usb 2>/dev/null || true
+    fi
     sudo udevadm control --reload-rules
-    sudo udevadm trigger
+    sudo udevadm trigger --action=add
     sleep 1
-    echo "  [OK] udev recarregado. Portas atuais:"
+    echo "  [OK] Regras udev recarregadas (SPARK MAX via libusb-1.0). Portas atuais:"
     ls -la /dev/agv_esp32* /dev/ttyUSB* /dev/ttyACM* 2>/dev/null || echo "  (Nenhuma porta USB serial detectada — verifique o cabo USB da ESP32)"
 
     if command -v docker >/dev/null 2>&1; then

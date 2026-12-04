@@ -23,6 +23,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     python3-smbus \
     v4l-utils \
     i2c-tools \
+    iproute2 \
+    can-utils \
     udev \
     ros-humble-robot-state-publisher \
     ros-humble-xacro \

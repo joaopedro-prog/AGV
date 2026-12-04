@@ -24,9 +24,16 @@ from typing import Any, Dict, List, Optional, Tuple
 # ==============================================================================
 # Constantes USB e Identificadores Oficiais REV Robotics SPARK MAX
 # ==============================================================================
-SPARKMAX_VID: int = 0x0483          # STMicroelectronics CDC-ACM
+SPARKMAX_VID: int = 0x0483          # STMicroelectronics CDC-ACM / gs_usb
 SPARKMAX_PID: int = 0x5740          # Virtual COM Port (SPARK MAX USB-C)
+SPARKMAX_PID_CAN: int = 0xA30E      # SocketCAN gs_usb (SPARK MAX FW 24.0.1+)
+SPARKMAX_PIDS: Tuple[int, ...] = (SPARKMAX_PID_CAN, SPARKMAX_PID)
 FRAME_SIZE: int = 12                # 4 bytes header + 8 bytes payload
+SOCKETCAN_FRAME_SIZE: int = 16      # struct can_frame (4B can_id + 1B dlc + 3B pad + 8B data)
+CAN_EFF_FLAG: int = 0x80000000      # Extended Frame Format (29 bits)
+CAN_RTR_FLAG: int = 0x40000000      # Remote Transmission Request
+CAN_ERR_FLAG: int = 0x20000000      # CAN Error Frame
+CAN_EFF_MASK: int = 0x1FFFFFFF      # Máscara dos 29 bits estendidos
 DEVICE_TYPE: int = 0x02             # FRC Motor Controller
 MANUFACTURER: int = 0x05            # REV Robotics
 
@@ -72,6 +79,7 @@ FAULT_BIT_MAP: Dict[int, str] = {
 }
 
 _FRAME_STRUCT = struct.Struct('<I8s')
+_SOCKETCAN_STRUCT = struct.Struct('=IB3x8s')
 
 
 @dataclass(frozen=True)
@@ -134,6 +142,9 @@ def unpack_header(header_u32: int) -> Tuple[int, int, int, int, int, int, int]:
     api_10bit = make_api_10bit(api_class, api_index)
     dev_id = header_u32 & 0x3F
     return (cmd_type, dev_type, mfr, api_class, api_index, api_10bit, dev_id)
+
+
+decode_header = unpack_header
 
 
 def pack_frame(
@@ -247,6 +258,69 @@ def extract_frames_from_buffer(rx_buffer: bytearray) -> Tuple[List[SparkMaxFrame
                 break
 
     return frames, dropped
+
+
+# ==============================================================================
+# Helpers SocketCAN (struct can_frame de 16 bytes: `=IB3x8s`)
+# ==============================================================================
+def pack_socketcan_frame(header_u32: int, payload: bytes) -> bytes:
+    """
+    Empacota um quadro SocketCAN estendido (29 bits) de 16 bytes (`=IB3x8s`).
+    Aplica `CAN_EFF_FLAG` sobre `(header_u32 & CAN_EFF_MASK)` e preenche payload até 8 bytes.
+    """
+    raw_payload = bytes(payload)
+    dlc = min(len(raw_payload), 8)
+    payload_padded_to_8 = (raw_payload[:dlc] + (b'\x00' * 8))[:8]
+    can_id = (int(header_u32) & CAN_EFF_MASK) | CAN_EFF_FLAG
+    return _SOCKETCAN_STRUCT.pack(can_id, dlc, payload_padded_to_8)
+
+
+def unpack_socketcan_frame(raw_16b: bytes) -> Optional[SparkMaxFrame]:
+    """
+    Desempacota um quadro SocketCAN de 16 bytes (`=IB3x8s`) em `SparkMaxFrame`.
+    Ignora frames de erro (`CAN_ERR_FLAG`), RTR (`CAN_RTR_FLAG`), frames padrão 11-bit
+    (`<= 0x7FF` sem `CAN_EFF_FLAG`) ou quadros que não sejam `DEV_TYPE=0x02 / MFR=0x05`.
+    """
+    if len(raw_16b) != SOCKETCAN_FRAME_SIZE:
+        return None
+    can_id, can_dlc, data = _SOCKETCAN_STRUCT.unpack(raw_16b)
+    if (can_id & (CAN_ERR_FLAG | CAN_RTR_FLAG)) != 0:
+        return None
+    if (can_id & CAN_EFF_FLAG) == 0 and can_id <= 0x7FF:
+        return None
+    header_u32 = can_id & CAN_EFF_MASK
+    dlc = min(int(can_dlc), 8)
+    cmd_type, dev_type, mfr, api_class, api_index, api_10bit, dev_id = decode_header(header_u32)
+    if dev_type != DEVICE_TYPE or mfr != MANUFACTURER:
+        return None
+    return SparkMaxFrame(
+        header_u32=header_u32,
+        cmd_type=cmd_type,
+        dev_type=dev_type,
+        mfr=mfr,
+        api_class=api_class,
+        api_index=api_index,
+        api_10bit=api_10bit,
+        device_id=dev_id,
+        payload=data[:dlc],
+    )
+
+
+def convert_serial_burst_to_socketcan(burst_bytes: bytes) -> List[bytes]:
+    """
+    Divide um burst serial concatenado (múltiplo de 12 bytes) em uma lista de
+    quadros SocketCAN de 16 bytes prontos para envio em `AF_CAN`/`SOCK_RAW`.
+    """
+    raw = bytes(burst_bytes)
+    if len(raw) % FRAME_SIZE != 0:
+        raise ValueError(
+            f'Burst serial SPARK MAX deve ser múltiplo de {FRAME_SIZE} bytes, recebido {len(raw)}.'
+        )
+    frames: List[bytes] = []
+    for offset in range(0, len(raw), FRAME_SIZE):
+        header_u32, payload = _FRAME_STRUCT.unpack_from(raw, offset)
+        frames.append(pack_socketcan_frame(header_u32, payload))
+    return frames
 
 
 # ==============================================================================

@@ -50,10 +50,13 @@ if [ -n "${BOOT_CFG}" ]; then
 fi
 
 # Carrega módulos i2c-dev e bcm2835-v4l2 (câmera CSI como /dev/video0) no boot
+# (SPARK MAX 0483:a30e usa libusb-1.0 em user-space; gs_usb não deve ser carregado)
 grep -q "^i2c-dev" /etc/modules       || echo "i2c-dev" >> /etc/modules
 grep -q "^bcm2835-v4l2" /etc/modules  || echo "bcm2835-v4l2" >> /etc/modules
+sed -i '/^gs_usb$/d' /etc/modules 2>/dev/null || true
 modprobe i2c-dev 2>/dev/null || true
 modprobe bcm2835-v4l2 2>/dev/null || true
+modprobe -r gs_usb 2>/dev/null || true
 
 echo "======================================================================"
 echo "  3/5 - Instalando regras udev (/dev/agv_esp32, /dev/agv_lidar, /dev/agv_cam)"

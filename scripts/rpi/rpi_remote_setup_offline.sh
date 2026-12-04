@@ -67,8 +67,10 @@ fi
 
 grep -q "^i2c-dev" /etc/modules      || echo "i2c-dev" >> /etc/modules
 grep -q "^bcm2835-v4l2" /etc/modules || echo "bcm2835-v4l2" >> /etc/modules
+sed -i '/^gs_usb$/d' /etc/modules 2>/dev/null || true
 modprobe i2c-dev 2>/dev/null || true
 modprobe bcm2835-v4l2 2>/dev/null || true
+modprobe -r gs_usb 2>/dev/null || true
 
 echo "======================================================================"
 echo "  3/5 - Instalando regras udev (/dev/agv_esp32, /dev/agv_cam)"

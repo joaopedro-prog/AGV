@@ -12,8 +12,8 @@ sparkmax_driver:
     # --------------------------------------------------------------------------
     left_can_id: 1                       # CAN ID gravado na Flash do SPARK MAX Esquerdo
     right_can_id: 2                      # CAN ID gravado na Flash do SPARK MAX Direito
-    left_serial_port: "auto"             # "auto" descobre /dev/ttyACM* pelo CAN ID
-    right_serial_port: "auto"            # ou fixe "/dev/ttyACM0" / "/dev/ttyACM1"
+    left_serial_port: "auto"             # "auto" descobre libusb (0483:a30e -> usb:<bus>:<addr>) ou /dev/ttyACM* (0483:5740) pelo CAN ID
+    right_serial_port: "auto"            # ou fixe "usb:<bus>:<addr>" ou "/dev/ttyACM0"/"/dev/ttyACM1"
     baud_rate: 115200
     serial_timeout: 0.005
     auto_reconnect: true
@@ -27,7 +27,7 @@ sparkmax_driver:
     gear_ratio: 20.0                     # Redução mecânica 20:1 acoplada ao REV NEO v1.1
     max_wheel_speed_rad_s: 15.0          # Velocidade angular máxima da roda (rad/s)
     invert_left_motor: false
-    invert_right_motor: false
+    invert_right_motor: true
     pid_slot: 0
 
     # --------------------------------------------------------------------------
@@ -56,31 +56,9 @@ serial_bridge:
     baud_rate: 115200
     serial_timeout: 0.01
     auto_reconnect: true
-    auto_detect_serial: true             # Fallback automático: /dev/agv_esp32 -> /dev/ttyUSB0 -> /dev/ttyUSB1 -> /dev/ttyACM0 -> /dev/agv_esp32_uart -> /dev/serial0
-    mock_serial_if_disconnected: false   # Produção real: nunca simular odometria sem MCU
-
-    # --------------------------------------------------------------------------
-    # 2. CONSTANTES FÍSICAS DO ROBÔ (FUSION 360 + KY-040 20:1)
-    # --------------------------------------------------------------------------
-    wheel_radius: 0.0762                 # Raio da roda motriz de PU (152.4 mm diâmetro)
-    wheel_separation: 0.468              # Distância entre centros das rodas motrizes (m)
-    encoder_ticks_per_rev: 800           # KY-040 (20 PPR x 2 bordas CHANGE) x redução 20:1 = 800
-    max_wheel_speed_rad_s: 15.0          # Velocidade angular máxima (rad/s)
-
-    # Inversão de sentido caso algum motor/encoder gire invertido no teste em cavalete
-    invert_left_motor: false
-    invert_right_motor: false
-    invert_left_encoder: false
-    invert_right_encoder: false
-
-    # --------------------------------------------------------------------------
-    # 3. PROTOCOLO SERIAL E SEGURANÇA
-    # --------------------------------------------------------------------------
-    command_format: "wheel_rad_s"
-    cmd_vel_timeout_sec: 0.5             # Watchdog de software (ESP32 corta hardware em 200ms)
-    publish_odom_tf: true
-    odom_frame_id: "odom"
-    base_frame_id: "base_link"
+    auto_detect_serial: true             # Fallback automático: /dev/agv_esp32 -> /dev/ttyUSB0 -> /dev/ttyUSB1 -> /dev/agv_esp32_uart -> /dev/serial0 (sem /dev/ttyACM0 para evitar SPARK MAX)
+    send_heartbeat: true
+    rx_timeout_sec: 0.5
     obstacle_stop_distance_m: 0.25       # Distância de parada dos 2x HC-SR04 (metros)
     imu_frame_id: "base_link"
 

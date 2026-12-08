@@ -1,0 +1,97 @@
+# ==============================================================================
+# MAPA TOPOLÓGICO DA PISTA FÍSICA REAL (CALIBRÁVEL VIA AUTO-MAPEAMENTO)
+# ==============================================================================
+name: pista_real
+description: Pista Física Real com Fita Branca e Tags ArUco (Calibrável via Dashboard)
+aruco_dict: DICT_4X4_50
+approach_slowdown_m: 0.55
+approach_speed_scale: 0.45
+
+nodes:
+  - id: BASE
+    name: Base / Ponto Inicial
+    role: base
+    aruco_id: 1
+    x: 0.00
+    y: 0.00
+    dwell_time_sec: 5.0
+  - id: COLETA_A
+    name: Ponto de Coleta A
+    role: pickup
+    aruco_id: 2
+    x: 2.50
+    y: 0.00
+    dwell_time_sec: 5.0
+  - id: BIF_1
+    name: Bifurcacao Principal
+    role: junction
+    aruco_id: 30
+    x: 2.50
+    y: -1.50
+    dwell_time_sec: 0.0
+  - id: COLETA_B
+    name: Ponto de Coleta B
+    role: pickup
+    aruco_id: 3
+    x: 1.25
+    y: -1.50
+    dwell_time_sec: 5.0
+  - id: ENTREGA_1
+    name: Ponto de Entrega 1
+    role: dropoff
+    aruco_id: 4
+    x: 0.00
+    y: -3.00
+    dwell_time_sec: 5.0
+
+edges:
+  - from: BASE
+    to: COLETA_A
+    distance_m: 2.50
+    branch_hint: CENTER
+    branch_window_m: 0.0
+    waypoints:
+      - [0.00, 0.00]
+      - [2.50, 0.00]
+  - from: COLETA_A
+    to: BIF_1
+    distance_m: 1.50
+    branch_hint: CENTER
+    branch_window_m: 0.0
+    waypoints:
+      - [2.50, 0.00]
+      - [2.50, -1.50]
+  - from: BIF_1
+    to: COLETA_B
+    distance_m: 1.25
+    branch_hint: RIGHT
+    branch_window_m: 1.00
+    waypoints:
+      - [2.50, -1.50]
+      - [1.25, -1.50]
+  - from: BIF_1
+    to: ENTREGA_1
+    distance_m: 4.00
+    branch_hint: CENTER
+    branch_window_m: 1.00
+    waypoints:
+      - [2.50, -1.50]
+      - [2.50, -3.00]
+      - [0.00, -3.00]
+  - from: COLETA_B
+    to: BASE
+    distance_m: 2.75
+    branch_hint: RIGHT
+    branch_window_m: 1.00
+    waypoints:
+      - [1.25, -1.50]
+      - [0.00, -1.50]
+      - [0.00, 0.00]
+  - from: ENTREGA_1
+    to: BASE
+    distance_m: 3.00
+    branch_hint: CENTER
+    branch_window_m: 0.0
+    waypoints:
+      - [0.00, -3.00]
+      - [0.00, 0.00]

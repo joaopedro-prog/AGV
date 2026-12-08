@@ -1,0 +1,132 @@
+material AGV/Aruco1
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      ambient 1.0 1.0 1.0 1.0
+      diffuse 1.0 1.0 1.0 1.0
+      specular 0.0 0.0 0.0 1.0
+
+      texture_unit
+      {
+        texture aruco_01.png
+      }
+    }
+  }
+}
+
+material AGV/Aruco2
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      ambient 1.0 1.0 1.0 1.0
+      diffuse 1.0 1.0 1.0 1.0
+      specular 0.0 0.0 0.0 1.0
+
+      texture_unit
+      {
+        texture aruco_02.png
+      }
+    }
+  }
+}
+
+material AGV/Aruco3
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      ambient 1.0 1.0 1.0 1.0
+      diffuse 1.0 1.0 1.0 1.0
+      specular 0.0 0.0 0.0 1.0
+
+      texture_unit
+      {
+        texture aruco_03.png
+      }
+    }
+  }
+}
+
+material AGV/Aruco4
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      ambient 1.0 1.0 1.0 1.0
+      diffuse 1.0 1.0 1.0 1.0
+      specular 0.0 0.0 0.0 1.0
+
+      texture_unit
+      {
+        texture aruco_04.png
+      }
+    }
+  }
+}
+
+material AGV/Aruco5
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      ambient 1.0 1.0 1.0 1.0
+      diffuse 1.0 1.0 1.0 1.0
+      specular 0.0 0.0 0.0 1.0
+
+      texture_unit
+      {
+        texture aruco_05.png
+      }
+    }
+  }
+}
+
+material AGV/Aruco30
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      ambient 1.0 1.0 1.0 1.0
+      diffuse 1.0 1.0 1.0 1.0
+      specular 0.0 0.0 0.0 1.0
+
+      texture_unit
+      {
+        texture aruco_30.png
+      }
+    }
+  }
+}
+
+material AGV/Aruco31
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      ambient 1.0 1.0 1.0 1.0
+      diffuse 1.0 1.0 1.0 1.0
+      specular 0.0 0.0 0.0 1.0
+
+      texture_unit
+      {
+        texture aruco_31.png
+      }
+    }
+  }
+}

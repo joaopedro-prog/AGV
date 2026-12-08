@@ -30,6 +30,7 @@ from typing import List, Optional, Set, Tuple
 
 import rclpy
 from rclpy.node import Node
+from rclpy.parameter import Parameter
 from geometry_msgs.msg import Twist
 from sensor_msgs.msg import Imu, Range
 from std_msgs.msg import Bool, String
@@ -167,6 +168,14 @@ class SerialBridgeNode(Node):
         # Serviço dedicado de rearme físico/lógico da ESP32
         self.esp32_reset_srv = self.create_service(
             Trigger, '/agv/esp32_reset', self.esp32_reset_callback
+        )
+
+        # Subscriber para sincronização dinâmica da distância de obstáculo
+        self.obstacle_config_sub = self.create_subscription(
+            String,
+            '/agv/obstacle_config_command',
+            self._obstacle_config_callback,
+            10,
         )
 
         self._connect_serial()
@@ -569,6 +578,58 @@ class SerialBridgeNode(Node):
             self.emergency_pub.publish(Twist())
 
         self._publish_ultrasonics_and_obstacle(us_left_cm, us_right_cm, now_ros)
+
+    def _obstacle_config_callback(self, msg: String) -> None:
+        try:
+            payload = json.loads(msg.data)
+        except (TypeError, ValueError) as exc:
+            self.get_logger().warning(
+                f'Payload JSON inválido em /agv/obstacle_config_command: {exc}'
+            )
+            return
+
+        if not isinstance(payload, dict) or 'stop_distance_m' not in payload:
+            self.get_logger().warning(
+                'Comando em /agv/obstacle_config_command sem campo "stop_distance_m".'
+            )
+            return
+
+        raw_val = payload['stop_distance_m']
+        if isinstance(raw_val, bool):
+            self.get_logger().warning(
+                'Valor booleano inválido para "stop_distance_m".'
+            )
+            return
+
+        try:
+            dist = float(raw_val)
+        except (TypeError, ValueError):
+            self.get_logger().warning(
+                f'Valor inválido para "stop_distance_m": {raw_val!r}'
+            )
+            return
+
+        if not math.isfinite(dist):
+            self.get_logger().warning(
+                f'Valor não finito para "stop_distance_m": {raw_val!r}'
+            )
+            return
+
+        clamped = max(0.05, min(2.50, dist))
+        self.obstacle_stop_dist = clamped
+
+        try:
+            self.set_parameters([
+                Parameter('obstacle_stop_distance_m', Parameter.Type.DOUBLE, clamped)
+            ])
+        except Exception as exc:
+            self.get_logger().warning(
+                f'Falha ao atualizar parâmetro obstacle_stop_distance_m: {exc}'
+            )
+
+        self.get_logger().info(
+            f'Distância de detecção de obstáculo atualizada para {clamped:.2f} m'
+        )
 
     def _publish_ultrasonics_and_obstacle(self, us_left_cm: int, us_right_cm: int, now_ros) -> None:
         self._publish_range(self.us_left_pub, 'ultrasonic_left_frame', us_left_cm, now_ros)

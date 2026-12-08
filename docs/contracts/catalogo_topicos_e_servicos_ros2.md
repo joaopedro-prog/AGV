@@ -47,3 +47,25 @@ A arbitragem de movimento segue estritamente a configuração de prioridades def
 | `/agv/identify_left_motor`| `std_srvs/srv/Trigger` | `sparkmax_driver` | Faz piscar o LED de identificação do SPARK MAX Esquerdo (CAN ID 1) |
 | `/agv/identify_right_motor`| `std_srvs/srv/Trigger` | `sparkmax_driver` | Faz piscar o LED de identificação do SPARK MAX Direito (CAN ID 2) |
 | `/agv/cmd_stop` | `std_srvs/srv/Trigger` | Supervisor | Solicita parada remota controlada do AGV |
+
+---
+
+## 4. Tópicos de Logística, Localização Híbrida e Missões (v2.0)
+
+| Tópico | Tipo de Mensagem | Origem | Finalidade |
+| :--- | :--- | :--- | :--- |
+| `/agv/marker_detected` | `std_msgs/msg/String` (JSON) | `line_detector` | Tag ArUco detectada na linha (`{id, cx_norm, cy_norm, area, ts}`) |
+| `/agv/branch_hint` | `std_msgs/msg/String` | `mission_manager` | Direção ativa em bifurcação (`CENTER`, `LEFT`, `RIGHT`) |
+| `/agv/localization_status` | `std_msgs/msg/String` (JSON) | `agv_localizer` | Estado híbrido (`map_name, localized, current_node, next_node, edge_progress, remaining_m, x, y, yaw, last_marker_id, confidence, learning_active`) |
+| `/agv/localization_command` | `std_msgs/msg/String` (JSON) | `dashboard_node` / CLI | Ações `set_node`, `learn_start`, `learn_stop` |
+| `/agv/mission_status` | `std_msgs/msg/String` (JSON) | `mission_manager` | Estado da FSM, missão ativa, fila, `planned_path`, `current_target`, `wait_mode`, `wait_remaining_s` |
+| `/agv/mission_command` | `std_msgs/msg/String` (JSON) | `dashboard_node` / CLI | Ações `dispatch`, `confirm`, `pause`, `resume`, `cancel`, `clear_queue` |
+| `/agv/map_data` | `std_msgs/msg/String` (JSON) | `agv_localizer` | Definição completa do mapa ativo e lista `available_maps` |
+| `/agv/map_command` | `std_msgs/msg/String` (JSON) | `dashboard_node` / CLI | Ações `select` e `save` de mapas topológicos |
+| `/agv/mission_speed_scale` | `std_msgs/msg/Float32` | `mission_manager` | Fator multiplicador de velocidade (`0.25..1.0`) para desaceleração suave na aproximação da estação |
+| `/agv/turn_trigger` | `std_msgs/msg/String` (JSON) | `line_detector` | Gatilho visual de ramo em T (`T90`) ou quina (`L90`) na ROI (`{side, kind, ratio, cy_norm, ts}`) |
+| `/agv/maneuver_command` | `std_msgs/msg/String` (JSON) | `mission_manager` | Comando métrico de manobra dedicada (`TURN_90`, `TURN_180`) para `line_follower` |
+| `/agv/line_mode_command` | `std_msgs/msg/String` (JSON) | `dashboard_node` | Troca dinâmica de modo de detecção (`white_line`, `dark_line`, `hsv`) |
+| `/agv/line_mode_status` | `std_msgs/msg/String` (JSON) | `line_detector` | Modo de detecção atualmente ativo |
+| `/agv/obstacle_config_command` | `std_msgs/msg/String` (JSON) | `dashboard_node` | Configura `stop_distance_m` e `stop_on_obstacle` em tempo real |
+| `/agv/obstacle_config_status` | `std_msgs/msg/String` (JSON) | `line_follower` | Distância e status atuais de parada por obstáculo |

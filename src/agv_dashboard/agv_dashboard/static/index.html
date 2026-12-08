@@ -145,6 +145,12 @@
     .line-cursor { position: absolute; top: 1px; width: 10px; height: 10px; border-radius: 50%; background: var(--ok); transform: translateX(-50%); transition: left .08s linear; }
     .sonar-horizontal { display: grid; grid-template-columns: minmax(180px, 260px) 1fr; gap: 16px; align-items: center; }
     #ultrasonic-canvas { width: 100%; height: auto; background: #080b10; border-radius: 12px; display: block; }
+    .us-config-bar { margin-top: 10px; padding: 10px 12px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; display: flex; flex-direction: column; gap: 7px; }
+    .us-config-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+    .us-config-slider { flex: 1; min-width: 120px; accent-color: var(--accent); cursor: pointer; }
+    .us-config-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: .8rem; font-weight: 600; color: var(--text); cursor: pointer; user-select: none; }
+    .us-config-toggle input { accent-color: var(--ok); width: 15px; height: 15px; cursor: pointer; }
+    .us-config-note { font-size: .73rem; color: var(--muted); }
     #profile-curve-preview { width: 100%; height: 90px; background: #080b10; border-radius: 10px; display: block; margin: 12px 0; }
     .profile-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } .profile-btn { text-align: left; padding: 9px 12px; } .profile-btn small { display: block; color: var(--muted); font-weight: 500; font-size: .74rem; margin-top: 2px; }
     .curve-mode-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
@@ -209,6 +215,72 @@
     .log-row-WARN { background: rgba(242,169,59,.07); } .log-row-ERROR, .log-row-FATAL { background: rgba(239,83,80,.11); }
     .tab-pane { display: none; } .tab-pane.active { display: block; }
 
+    /* Aba Mapa & Missões (Logística v4 — Google Maps Clean + Pan/Zoom + Live Mapping) */
+    .logistics-viewport { position: relative; width: 100%; height: calc(100vh - 126px); min-height: 580px; border-radius: 14px; overflow: hidden; background: #090e15; border: 1px solid var(--line); }
+    #agv-map-svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; user-select: none; touch-action: none; cursor: grab; background: radial-gradient(circle at 50% 45%, #0e1622 0%, #090e15 75%, #070b10 100%); }
+    #agv-map-svg.dragging { cursor: grabbing; }
+    .map-overlay-top { position: absolute; top: 12px; left: 12px; right: 12px; z-index: 20; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; pointer-events: none; }
+    .map-glass-bar { pointer-events: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 12px; background: rgba(13, 18, 26, 0.84); border: 1px solid rgba(255, 255, 255, 0.11); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38); }
+    .log-select, .log-input { height: 32px; padding: 0 10px; background: rgba(25, 33, 44, 0.92); border: 1px solid var(--line-2); border-radius: 8px; color: var(--text); font-size: .83rem; min-width: 0; }
+    .log-select:focus, .log-input:focus { border-color: var(--accent); outline: 0; }
+    .map-calib-bar { position: absolute; top: 62px; left: 50%; transform: translateX(-50%); z-index: 22; max-width: calc(100% - 24px); display: none; flex-wrap: wrap; align-items: center; gap: 8px; padding: 7px 12px; border-radius: 999px; background: rgba(18, 23, 32, 0.93); border: 1px solid rgba(242, 169, 59, 0.55); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.52); font-size: .82rem; }
+    .map-calib-bar.open { display: flex; }
+    .calib-rec-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--danger); box-shadow: 0 0 8px var(--danger); animation: pulse 1s infinite; flex-shrink: 0; }
+    .calib-stat { font: 700 .8rem var(--mono); color: #eef3f8; white-space: nowrap; }
+    .map-controls-fab { position: absolute; right: 14px; bottom: 84px; z-index: 21; display: flex; flex-direction: column; gap: 4px; padding: 5px; border-radius: 12px; background: rgba(13, 18, 26, 0.86); border: 1px solid rgba(255, 255, 255, 0.12); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42); }
+    .map-fab-btn { width: 34px; height: 34px; border: 1px solid transparent; border-radius: 8px; background: rgba(25, 33, 44, 0.85); color: var(--text); font-size: 1rem; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; transition: background-color .15s, border-color .15s, color .15s; }
+    .map-fab-btn:hover { background: rgba(40, 52, 68, 0.95); border-color: var(--line-2); }
+    .map-fab-btn.active { background: rgba(74, 163, 255, 0.22); border-color: var(--accent); color: #8fc6ff; }
+    .map-pin-popover { position: absolute; z-index: 28; width: 276px; max-width: calc(100% - 24px); padding: 11px 12px; border-radius: 13px; background: rgba(14, 20, 29, 0.96); border: 1px solid rgba(255, 255, 255, 0.15); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); box-shadow: 0 14px 34px rgba(0, 0, 0, 0.6); display: none; flex-direction: column; gap: 9px; transform: translate(-50%, calc(-100% - 14px)); }
+    .map-pin-popover.open { display: flex; }
+    .map-pin-popover.flip-below { transform: translate(-50%, 16px); }
+    .map-pin-popover::after { content: ''; position: absolute; left: 50%; bottom: -7px; width: 12px; height: 12px; background: rgba(14, 20, 29, 0.96); border-right: 1px solid rgba(255, 255, 255, 0.15); border-bottom: 1px solid rgba(255, 255, 255, 0.15); transform: translateX(-50%) rotate(45deg); }
+    .map-pin-popover.flip-below::after { bottom: auto; top: -7px; border-right: 0; border-bottom: 0; border-left: 1px solid rgba(255, 255, 255, 0.15); border-top: 1px solid rgba(255, 255, 255, 0.15); }
+    .pin-pop-hdr { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+    .pin-pop-title { font-size: .9rem; font-weight: 700; color: var(--text); line-height: 1.2; }
+    .pin-pop-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 4px; }
+    .pin-pop-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .pin-pop-btn { height: 32px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--line-2); background: rgba(25, 33, 44, 0.92); color: var(--text); font-size: .78rem; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; gap: 5px; cursor: pointer; white-space: nowrap; }
+    .pin-pop-btn:hover { border-color: var(--accent); background: rgba(36, 48, 64, 0.98); }
+    .pin-pop-btn.pickup { border-color: rgba(242, 169, 59, 0.48); color: #f6c46f; }
+    .pin-pop-btn.dropoff { border-color: rgba(47, 191, 136, 0.48); color: #62d9a9; }
+    .map-popover { position: absolute; top: 64px; right: 12px; z-index: 30; width: min(370px, calc(100% - 24px)); max-height: calc(100% - 165px); overflow-y: auto; padding: 14px; border-radius: 14px; background: rgba(15, 21, 30, 0.95); border: 1px solid var(--line-2); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55); display: none; flex-direction: column; gap: 12px; }
+    .map-popover.open { display: flex; }
+    .map-editor-panel { width: min(410px, calc(100% - 24px)); }
+    .map-editor-sub { padding: 11px; background: rgba(20, 27, 37, 0.85); border: 1px solid var(--line); border-radius: 10px; display: flex; flex-direction: column; gap: 9px; }
+    .map-editor-sub h3 { font-size: .85rem; font-weight: 700; color: var(--text); }
+    .ed-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(115px, 1fr)); gap: 8px; }
+    .ed-field { display: flex; flex-direction: column; gap: 4px; font-size: .74rem; color: var(--muted); }
+    .ed-field input, .ed-field select { height: 32px; padding: 0 8px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; color: var(--text); font-size: .82rem; }
+    .ed-edge-list { display: flex; flex-direction: column; gap: 6px; max-height: 150px; overflow-y: auto; }
+    .ed-edge-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 9px; background: var(--panel-2); border-radius: 8px; font: .78rem var(--mono); }
+    .mission-confirm-banner { position: absolute; left: 50%; transform: translateX(-50%); bottom: 86px; z-index: 26; width: min(500px, calc(100% - 24px)); display: none; flex-direction: column; gap: 10px; padding: 14px 16px; border-radius: 14px; background: rgba(26, 22, 13, 0.95); border: 1px solid var(--warn); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.58), 0 0 0 1px rgba(242,169,59,.28); }
+    .mission-confirm-banner.active { display: flex; }
+    .mission-confirm-banner.dropoff { background: rgba(12, 28, 22, 0.95); border-color: var(--ok); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.58), 0 0 0 1px rgba(47,191,136,.28); }
+    .btn-confirm-stop { min-height: 46px; width: 100%; border: 0; border-radius: 10px; background: #1e8f65; color: #fff; font-weight: 800; font-size: .98rem; letter-spacing: .01em; animation: pulse 1.5s infinite; }
+    .btn-confirm-stop:hover { background: #26a575; }
+    .map-idle-hint { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 18; padding: 7px 14px; border-radius: 999px; background: rgba(13, 18, 26, 0.78); border: 1px solid rgba(255, 255, 255, 0.1); backdrop-filter: blur(8px); font-size: .8rem; color: var(--muted); pointer-events: none; white-space: nowrap; }
+    .map-overlay-bottom { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 20; max-width: calc(100% - 24px); display: none; flex-wrap: wrap; justify-content: center; align-items: center; gap: 10px; padding: 8px 14px; border-radius: 999px; background: rgba(13, 18, 26, 0.88); border: 1px solid rgba(255, 255, 255, 0.12); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.48); }
+    .map-overlay-bottom.open { display: flex; }
+    .map-edge-toolbar { position: absolute; left: 50%; top: 62px; transform: translateX(-50%); z-index: 25; max-width: calc(100% - 24px); display: none; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px; padding: 6px 11px; border-radius: 12px; background: rgba(13, 19, 28, 0.94); border: 1px solid rgba(56, 189, 248, 0.55); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55); font-size: .8rem; }
+    .map-edge-toolbar.open { display: flex; }
+    .edge-tb-label { font: 700 .78rem var(--mono); color: #7dd3fc; padding-right: 4px; white-space: nowrap; }
+    .dock-group { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; min-width: 0; }
+    .route-pill-summary { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: rgba(25, 33, 44, 0.9); border: 1px solid var(--line-2); font-size: .84rem; font-weight: 700; white-space: nowrap; }
+    .route-dist-tag { font: 700 .76rem var(--mono); color: #8fc6ff; }
+    .mission-check { display: inline-flex; align-items: center; gap: 5px; font-size: .8rem; color: var(--text); font-weight: 600; cursor: pointer; user-select: none; white-space: nowrap; }
+    .mission-check input { width: 15px; height: 15px; accent-color: var(--ok); }
+    .btn-dispatch { height: 34px; padding: 0 15px; border: 0; border-radius: 999px; background: #1e8f65; color: #fff; font-weight: 700; font-size: .85rem; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+    .btn-dispatch:hover { background: #26a575; }
+    .mission-queue-list { display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow-y: auto; }
+    .mission-queue-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 10px; background: var(--panel-2); border-radius: 8px; font-size: .82rem; }
+    .map-node-group { cursor: pointer; }
+    .map-node-group:hover .map-node-ring { stroke-opacity: 0.95; }
+    @keyframes agvPulse { 0% { opacity: .88; transform: scale(1); } 50% { opacity: .28; transform: scale(1.42); } 100% { opacity: .88; transform: scale(1); } }
+    .agv-wait-ring { transform-box: fill-box; transform-origin: center; animation: agvPulse 1.2s infinite ease-in-out; }
+    .btn-learn-active { background: rgba(242,169,59,.18) !important; border-color: var(--warn) !important; color: #f6c46f !important; }
+    @media (max-width: 900px) { .logistics-viewport { height: calc(100vh - 180px); min-height: 520px; } .map-overlay-bottom { border-radius: 14px; } .map-controls-fab { bottom: 112px; } }
+
     @media (max-width: 1280px) { .cockpit-grid { grid-template-columns: minmax(0,1fr) minmax(0,1fr); } .cockpit-col-right { grid-column: span 2; display: grid; grid-template-columns: 1fr 1fr; } .motors-dual-grid { grid-template-columns: 1fr; } }
     @media (max-width: 900px) {
       .app { grid-template-columns: 1fr; } .rail { position: static; height: auto; flex-direction: row; flex-wrap: wrap; align-items: center; padding: 10px 14px; border-right: 0; border-bottom: 1px solid var(--line); }
@@ -224,6 +296,7 @@
     <div class="brand"><h1>Eletron AGV</h1><small>ROS 2 Humble</small></div>
     <nav class="nav-tabs">
       <button class="tab-btn active" id="tab-btn-cockpit" onclick="switchTab('cockpit')">Cockpit</button>
+      <button class="tab-btn" id="tab-btn-logistics" onclick="switchTab('logistics')">🗺️ Mapa &amp; Missões <span class="pill pill-neutral" id="logistics-tab-pill">IDLE</span></button>
       <button class="tab-btn" id="tab-btn-motors" onclick="switchTab('motors')">Motores <span class="pill pill-on" id="motors-tab-pill">--</span></button>
       <button class="tab-btn" id="tab-btn-scope" onclick="switchTab('scope')">Telemetria</button>
       <button class="tab-btn" id="tab-btn-agvlog" onclick="switchTab('agvlog')">AGVLog <span class="pill pill-on" id="agvlog-count-pill">0</span></button>
@@ -241,6 +314,7 @@
   <main class="main">
     <div class="command-bar">
       <div id="status-banner" class="state-idle">Carregando status do AGV...</div>
+      <span class="pill pill-sim" id="command-mission-pill" style="display: none;"></span>
       <div class="command-actions">
         <button class="btn btn-start" id="btn-cmd-start" onclick="sendCommand('start')" title="Iniciar seguidor de linha">▶ Iniciar</button>
         <button class="btn btn-stop" id="btn-cmd-stop" onclick="sendCommand('stop')" title="Parada controlada do modo autônomo">Parar</button>
@@ -258,7 +332,7 @@
         <button class="ux-ws-btn" id="ws-preset-monitor" onclick="applyWorkspacePreset('monitor')" title="Somente leitura">Monitor</button>
       </div>
       <div class="viewbar-right">
-        <button class="ux-ws-btn" id="btn-kbd-wasd" onclick="toggleKeyboardTeleop()" title="Controlar com WASD / setas">Teclado WASD: off</button>
+        <button class="ux-ws-btn active" id="btn-kbd-wasd" onclick="toggleKeyboardTeleop()" title="Controlar com WASD / setas em todo o painel">⌨️ WASD: ON</button>
         <details class="ux-menu"><summary>Painéis</summary><div class="ux-menu-pop">
           <button class="ux-ws-btn" onclick="expandOrCollapseAll(false)">Abrir todos</button>
           <button class="ux-ws-btn" onclick="expandOrCollapseAll(true)">Recolher todos</button>
@@ -386,6 +460,20 @@
               <div class="sonar-stat"><span>Frontal esquerdo • GPIO 26</span><strong id="val-us-left">LIVRE (&gt;3m)</strong></div>
               <div class="sonar-stat"><span>Frontal direito • GPIO 25</span><strong id="val-us-right">LIVRE (&gt;3m)</strong></div>
             </div>
+          </div>
+          <div class="us-config-bar">
+            <div class="us-config-row">
+              <span class="mono-muted">Parada em: <strong id="us-stop-dist-val" style="color:var(--text)">25 cm (0.25 m)</strong></span>
+              <label class="us-config-toggle" title="Parar automaticamente em modo autônomo ao detectar obstáculo">
+                <input type="checkbox" id="us-stop-enabled" checked onchange="applyObstacleConfig()" />
+                <span>Parada Auto</span>
+              </label>
+            </div>
+            <div class="us-config-row">
+              <input type="range" class="us-config-slider" id="us-stop-dist-input" min="5" max="200" step="5" value="25"
+                     oninput="previewObstacleDistance(this.value)" onchange="applyObstacleConfig()" />
+            </div>
+            <div class="us-config-note">Nota: controle manual / joystick tem prioridade (override) sobre a parada automática.</div>
           </div></div>
           <div class="ux-resize-y" data-resize-mod="mod-ultrasonics"></div>
         </section>
@@ -463,6 +551,209 @@
   </div>
   <div id="ux-spotlight-backdrop" onclick="closeAllSpotlights()"></div>
   <div id="ux-toast-stack" aria-live="polite"></div>
+
+  <section id="tab-logistics" class="tab-pane tab-content">
+    <div class="logistics-viewport" id="logistics-viewport">
+      <!-- Canvas SVG Top-Down 100% × 100% com Pan & Zoom reais -->
+      <svg id="agv-map-svg" viewBox="-7.5 -5.5 15 11" preserveAspectRatio="xMidYMid meet" aria-label="Mapa top-down interativo do AGV"></svg>
+
+      <!-- Barra Superior Flutuante Compacta (Estilo Google Maps Clean) -->
+      <div class="map-overlay-top">
+        <div class="map-glass-bar">
+          <select class="log-select" id="log-map-select" onchange="onSelectLogisticsMap(this.value)" title="Selecionar mapa">
+            <option value="armazem_logistico">armazem_logistico</option>
+            <option value="pista_real">pista_real</option>
+          </select>
+          <span class="pill pill-off" id="log-loc-badge">NÃO LOCALIZADO</span>
+          <span class="pill pill-sim" id="log-map-source-pill">LOCAL</span>
+        </div>
+
+        <div class="map-glass-bar">
+          <button class="btn-mini" id="btn-calibrate-toggle" onclick="startOrFocusCalibration()">🧭 Calibrar</button>
+          <button class="btn-mini" id="btn-drawer-queue" onclick="toggleLogisticsDrawer('queue')">📋 Fila <span class="pill pill-neutral" id="mission-queue-badge">0</span></button>
+        </div>
+      </div>
+
+      <!-- Barra Slim de Calibração ao Vivo -->
+      <div class="map-calib-bar" id="map-calib-bar">
+        <span class="calib-rec-dot"></span>
+        <strong style="color:#f6c46f;">CALIBRANDO AO VIVO</strong>
+        <span>•</span>
+        <span class="calib-stat" id="calib-dist-m">0.00 m</span>
+        <span>•</span>
+        <span class="calib-stat" id="calib-tags-count">0 tags</span>
+        <button class="btn-mini" id="btn-calib-mark-intersection" onclick="markMapIntersection()" title="Marcar interseção virtual sem tag na posição atual">+ Interseção</button>
+        <button class="btn-mini active" id="btn-map-learn-stop" onclick="stopMapLearning(true)">💾 Salvar</button>
+        <button class="btn-mini" id="btn-map-learn-cancel" onclick="stopMapLearning(false)">✕ Cancelar</button>
+        <button class="btn-mini" id="btn-calib-edit-map" onclick="toggleMapEditMode()" title="Abrir editor topológico">✏️</button>
+      </div>
+
+      <!-- Barra Flutuante Compacta de Edição de Aresta / Traçado -->
+      <div class="map-edge-toolbar" id="map-edge-toolbar" role="toolbar" aria-label="Edição de trecho">
+        <span class="edge-tb-label" id="edge-toolbar-label">-- → -- (0.00 m)</span>
+        <button class="btn-mini" id="btn-edge-align" onclick="alignSelectedEdgeStraight()" title="Transformar trecho em linha reta entre os nós">📏 Alinhar em Reta</button>
+        <button class="btn-mini" id="btn-edge-smooth" onclick="smoothSelectedEdge()" title="Simplificar waypoints (Douglas-Peucker 0.12 m)">📐 Suavizar</button>
+        <button class="btn-mini" id="btn-edge-add-pt" onclick="insertMidpointSelectedEdge()" title="Inserir waypoint no meio do maior segmento">➕ Ponto</button>
+        <button class="btn-mini" id="btn-edge-delete" onclick="deleteSelectedEdge()" style="border-color:rgba(239,83,80,.45); color:#ff9d9a;" title="Remover somente esta aresta">🗑️ Aresta</button>
+        <button class="btn-mini active" id="btn-edge-save" onclick="saveEditedMap()" title="Salvar alterações do mapa no robô">💾 Salvar</button>
+        <button class="btn-mini" id="btn-edge-close" onclick="deselectMapEdge()" title="Fechar barra da aresta">✕</button>
+      </div>
+
+      <!-- Controles Flutuantes de Câmera (Canto Inferior Direito) -->
+      <div class="map-controls-fab" aria-label="Controles de visualização do mapa">
+        <button class="map-fab-btn" id="btn-map-follow-agv" onclick="focusAgvOnMap()" title="Centralizar e seguir AGV ativo">🎯</button>
+        <button class="map-fab-btn" id="btn-map-zoom-in" onclick="zoomMapBy(1.28)" title="Aproximar (+)">+</button>
+        <button class="map-fab-btn" id="btn-map-zoom-out" onclick="zoomMapBy(1 / 1.28)" title="Afastar (-)">−</button>
+        <button class="map-fab-btn" id="btn-map-fit" onclick="fitMapBounds()" title="Enquadrar toda a pista">⛶</button>
+      </div>
+
+      <!-- Popover Direto sobre o Pin (Estilo Google Maps) -->
+      <div class="map-pin-popover" id="map-pin-popover" role="dialog" aria-label="Ações da estação">
+        <div class="pin-pop-hdr">
+          <div>
+            <div class="pin-pop-title" id="pin-pop-title">Estação</div>
+            <div class="pin-pop-meta">
+              <span class="pill pill-neutral" id="pin-pop-role">Coleta</span>
+              <span class="pill pill-sim" id="pin-pop-aruco">#1</span>
+              <span class="mono-muted" id="pin-pop-coords" style="font-size:.72rem;"></span>
+            </div>
+          </div>
+          <button class="btn-mini" onclick="closePinPopover()" title="Fechar">✕</button>
+        </div>
+        <div class="pin-pop-actions">
+          <button class="pin-pop-btn pickup" onclick="setMissionStationFromPin('pickup')">🟠 Coleta</button>
+          <button class="pin-pop-btn dropoff" onclick="setMissionStationFromPin('dropoff')">🟢 Entrega</button>
+          <button class="pin-pop-btn" onclick="setInitialPositionFromPin()">📍 Posição Aqui</button>
+          <button class="pin-pop-btn" onclick="editNodeFromPin()">✏️ Editar</button>
+          <button class="pin-pop-btn" id="btn-pin-delete-node" onclick="deleteNodeFromPin()" style="grid-column: span 2; border-color: rgba(239,83,80,.45); color:#ff9d9a;">🗑️ Remover Nó</button>
+        </div>
+      </div>
+
+      <!-- Popover: Fila de Missões -->
+      <div class="map-popover" id="drawer-queue">
+        <div class="row-between">
+          <strong>📋 Fila de Missões <span class="pill pill-neutral" id="mission-queue-count">0</span></strong>
+          <div class="row-wrap">
+            <button class="btn-mini" id="btn-mission-clear-queue" onclick="missionAction('mission_clear_queue')">Limpar fila</button>
+            <button class="btn-mini" onclick="toggleLogisticsDrawer('queue', false)">✕</button>
+          </div>
+        </div>
+        <div class="mission-queue-list" id="mission-queue-list">
+          <div class="hint">Nenhuma missão na fila.</div>
+        </div>
+      </div>
+
+      <!-- Editor Topológico Sob Demanda -->
+      <div class="map-popover map-editor-panel" id="map-editor-panel">
+        <div class="row-between">
+          <strong>✏️ Editor Topológico do Mapa</strong>
+          <div class="row-wrap">
+            <button class="btn-mini" onclick="discardMapEdits()">Descartar</button>
+            <button class="btn-mini active" onclick="saveMapChanges()">💾 Salvar</button>
+            <button class="btn-mini" onclick="toggleMapEditMode(false)">✕</button>
+          </div>
+        </div>
+
+        <div class="map-editor-sub">
+          <h3>Nó / Estação (clique no mapa para carregar)</h3>
+          <div class="ed-grid">
+            <label class="ed-field"><span>ID do Nó</span><input type="text" id="ed-node-id" placeholder="S6"></label>
+            <label class="ed-field"><span>Nome</span><input type="text" id="ed-node-name" placeholder="Nova Estação"></label>
+            <label class="ed-field"><span>Função (role)</span>
+              <select id="ed-node-role">
+                <option value="base">base</option>
+                <option value="pickup" selected>pickup</option>
+                <option value="dropoff">dropoff</option>
+                <option value="junction">junction</option>
+              </select>
+            </label>
+            <label class="ed-field"><span>ArUco ID (vazio = virtual)</span><input type="number" id="ed-node-aruco" step="1" min="0" max="49" placeholder="Virtual"></label>
+            <label class="ed-field"><span>X (m)</span><input type="number" id="ed-node-x" step="0.05" placeholder="0.00"></label>
+            <label class="ed-field"><span>Y (m)</span><input type="number" id="ed-node-y" step="0.05" placeholder="0.00"></label>
+          </div>
+          <div class="row-wrap">
+            <button class="btn-mini active" onclick="upsertEditorNode()">Adicionar / Atualizar Nó</button>
+            <button class="btn-mini" onclick="removeEditorNode()">🗑️ Remover Nó</button>
+          </div>
+        </div>
+
+        <div class="map-editor-sub">
+          <h3>Arestas / Conexões</h3>
+          <div class="ed-grid">
+            <label class="ed-field"><span>Origem (from)</span><select id="ed-edge-from"></select></label>
+            <label class="ed-field"><span>Destino (to)</span><select id="ed-edge-to"></select></label>
+            <label class="ed-field"><span>Distância (m)</span><input type="number" id="ed-edge-dist" step="0.05" min="0.1" value="2.00"></label>
+            <label class="ed-field"><span>Bifurcação</span>
+              <select id="ed-edge-hint">
+                <option value="CENTER">CENTER</option>
+                <option value="LEFT">LEFT (ESQ)</option>
+                <option value="RIGHT">RIGHT (DIR)</option>
+              </select>
+            </label>
+          </div>
+          <div class="row-wrap">
+            <button class="btn-mini active" onclick="addEditorEdge()">+ Adicionar Aresta</button>
+            <button class="btn-mini" onclick="calcEditorEdgeDistance()">Dist. Euclidiana</button>
+          </div>
+          <div class="ed-edge-list" id="ed-edge-list"></div>
+        </div>
+      </div>
+
+      <!-- Banner Flutuante de Confirmação (AT_PICKUP_WAITING / AT_DROPOFF_WAITING) -->
+      <div class="mission-confirm-banner" id="mission-confirm-banner">
+        <div class="row-between">
+          <strong id="mission-confirm-title">AGV aguardando na estação</strong>
+          <span class="pill pill-warn" id="mission-confirm-pill">AGUARDANDO CONFIRMAÇÃO</span>
+        </div>
+        <div class="hint" id="mission-confirm-sub" style="color: var(--text);">Confirme a operação de carga/descarga para liberar a próxima etapa.</div>
+        <button class="btn-confirm-stop" id="btn-mission-confirm" onclick="missionAction('mission_confirm')">✅ Confirmar Carga / Descarga</button>
+      </div>
+
+      <!-- Dica sutil quando nenhuma estação foi selecionada -->
+      <div class="map-idle-hint" id="map-idle-hint">Clique em um ponto no mapa para escolher Coleta, Entrega ou Posição</div>
+
+      <!-- Selects ocultos sincronizados em memória (garante compatibilidade e zero null errors) -->
+      <select id="mission-pickup-select" onchange="onMissionSelectManualChange('pickup')" style="display:none;" aria-hidden="true"></select>
+      <select id="mission-dropoff-select" onchange="onMissionSelectManualChange('dropoff')" style="display:none;" aria-hidden="true"></select>
+
+      <!-- Pílula Inferior Enxuta de Missão -->
+      <div class="map-overlay-bottom" id="mission-bottom-dock">
+        <div class="dock-group">
+          <div class="route-pill-summary">
+            <span id="mission-route-pickup" style="color:#f6c46f;">🟠 --</span>
+            <span style="color:var(--muted);">→</span>
+            <span id="mission-route-dropoff" style="color:#62d9a9;">🟢 --</span>
+            <span class="route-dist-tag" id="mission-route-dist"></span>
+          </div>
+          <button class="btn-mini" onclick="swapMissionStations()" title="Trocar Coleta e Entrega">⇄</button>
+          <button class="btn-mini" onclick="clearMissionSelection()" title="Limpar seleção">✕</button>
+        </div>
+
+        <div class="dock-group">
+          <select class="log-select" id="mission-wait-mode" onchange="onMissionWaitModeChange()" title="Modo na parada">
+            <option value="manual" selected>Manual</option>
+            <option value="timer">Timer</option>
+          </select>
+          <div id="mission-dwell-wrap" style="display:inline-flex; align-items:center; gap:4px;">
+            <input class="log-input" type="number" id="mission-dwell-sec" min="1" max="120" step="1" value="5" style="width:54px;" title="Tempo de espera (s)">
+            <span class="mono-muted" style="font-size:.76rem;">s</span>
+          </div>
+          <label class="mission-check" title="Retornar à Base ao finalizar">
+            <input type="checkbox" id="mission-return-base">
+            <span>↺ Base</span>
+          </label>
+        </div>
+
+        <div class="dock-group">
+          <span class="pill pill-neutral" id="mission-state-pill">IDLE</span>
+          <button class="btn-dispatch" id="btn-mission-dispatch" onclick="dispatchMission()">🚀 Iniciar Missão</button>
+          <button class="btn-mini" id="btn-mission-pause" onclick="missionAction('mission_pause')" style="display:none;">⏸ Pausar</button>
+          <button class="btn-mini active" id="btn-mission-resume" onclick="missionAction('mission_resume')" style="display:none;">▶ Retomar</button>
+          <button class="btn-mini" id="btn-mission-cancel" onclick="missionAction('mission_cancel')" style="display:none; border-color:rgba(239,83,80,.45); color:#ff9d9a;">✕ Cancelar</button>
+        </div>
+      </div>
+    </div>
+  </section>
 
   <div id="tab-motors" class="tab-pane"><div class="page-stack">
     <section class="panel" id="mtr-powertrain-card">
@@ -694,6 +985,62 @@
       }
     }
 
+    let obstacleStopDistM = 0.25;
+    let obstacleStopEnabled = true;
+    let lastObstacleConfigTouchAt = 0;
+
+    function previewObstacleDistance(cmVal) {
+      const cm = Math.max(5, Math.min(200, Math.round(Number(cmVal) || 25)));
+      obstacleStopDistM = cm / 100;
+      const valEl = document.getElementById('us-stop-dist-val');
+      if (valEl) valEl.innerText = `${cm} cm (${(cm / 100).toFixed(2)} m)`;
+    }
+
+    function renderObstacleConfigUI(distM, stopEnabled) {
+      const cm = Math.max(5, Math.min(200, Math.round((Number(distM) || 0.25) * 100)));
+      obstacleStopDistM = cm / 100;
+      obstacleStopEnabled = (typeof stopEnabled === 'boolean') ? stopEnabled : true;
+      const inputEl = document.getElementById('us-stop-dist-input');
+      const valEl = document.getElementById('us-stop-dist-val');
+      const chkEl = document.getElementById('us-stop-enabled');
+      if (inputEl && Number(inputEl.value) !== cm) inputEl.value = String(cm);
+      if (valEl) valEl.innerText = `${cm} cm (${(cm / 100).toFixed(2)} m)`;
+      if (chkEl) chkEl.checked = obstacleStopEnabled;
+    }
+
+    async function applyObstacleConfig() {
+      const inputEl = document.getElementById('us-stop-dist-input');
+      const chkEl = document.getElementById('us-stop-enabled');
+      const cm = Math.max(5, Math.min(200, Math.round(Number(inputEl ? inputEl.value : 25) || 25)));
+      const stopEnabled = chkEl ? Boolean(chkEl.checked) : true;
+      lastObstacleConfigTouchAt = Date.now();
+      renderObstacleConfigUI(cm / 100, stopEnabled);
+      try {
+        const res = await fetch('/api/command', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'obstacle_config',
+            stop_distance_m: cm / 100,
+            stop_on_obstacle: stopEnabled
+          })
+        });
+        const out = await res.json();
+        if (res.ok && out.status === 'ok') {
+          if (typeof showToast === 'function') {
+            showToast(out.message || `Obstáculo configurado: ${cm} cm`, 'ok');
+          }
+        } else if (typeof showToast === 'function') {
+          showToast(out.message || 'Falha ao configurar distância de obstáculo', 'danger');
+        }
+      } catch (e) {
+        if (typeof showToast === 'function') {
+          showToast('Sem resposta do servidor AGV', 'danger');
+        }
+        console.error(e);
+      }
+    }
+
     function refreshCameraStream() {
       const img = document.getElementById('cam-stream');
       img.style.opacity = '1.0';
@@ -701,7 +1048,7 @@
       img.src = '/api/camera_stream' + suffix + Date.now();
     }
 
-    function drawUltrasonicView(leftM, rightM, active) {
+    function drawUltrasonicView(leftM, rightM, active, stopDistM = obstacleStopDistM) {
       const canvas = document.getElementById('ultrasonic-canvas');
       const ctx = canvas.getContext('2d');
       const w = canvas.width;
@@ -710,21 +1057,23 @@
       const bumperY = h - 38;
       const topPad = 18;
       const usableH = bumperY - topPad;
+      const alertDist = Math.max(0.05, Math.min(2.5, Number(stopDistM) || 0.25));
 
       ctx.clearRect(0, 0, w, h);
 
-      // Arcos de distância (0.25m alerta, 1.0m, 2.0m, 3.0m)
-      [0.25, 1.0, 2.0, 3.0].forEach(d => {
+      // Arcos de distância (alerta configurável, 1.0m, 2.0m, 3.0m)
+      [alertDist, 1.0, 2.0, 3.0].forEach((d, idx) => {
+        const isAlert = idx === 0;
         const y = bumperY - (d / maxRange) * usableH;
-        ctx.strokeStyle = (d === 0.25) ? 'rgba(239, 68, 68, 0.55)' : 'rgba(56, 189, 248, 0.16)';
-        ctx.setLineDash(d === 0.25 ? [5, 4] : []);
+        ctx.strokeStyle = isAlert ? 'rgba(239, 68, 68, 0.55)' : 'rgba(56, 189, 248, 0.16)';
+        ctx.setLineDash(isAlert ? [5, 4] : []);
         ctx.beginPath();
         ctx.moveTo(16, y);
         ctx.lineTo(w - 16, y);
         ctx.stroke();
         ctx.setLineDash([]);
 
-        ctx.fillStyle = (d === 0.25) ? '#f87171' : 'rgba(148, 163, 184, 0.7)';
+        ctx.fillStyle = isAlert ? '#f87171' : 'rgba(148, 163, 184, 0.7)';
         ctx.font = '10px monospace';
         ctx.fillText(d.toFixed(2) + 'm', 18, y - 3);
       });
@@ -737,10 +1086,10 @@
 
         let color = 'rgba(16, 185, 129, 0.22)';
         let stroke = '#10b981';
-        if (hasHit && distM < 0.25) {
+        if (hasHit && distM < alertDist) {
           color = 'rgba(239, 68, 68, 0.36)';
           stroke = '#ef4444';
-        } else if (hasHit && distM < 0.70) {
+        } else if (hasHit && distM < Math.max(0.70, alertDist + 0.30)) {
           color = 'rgba(245, 158, 11, 0.28)';
           stroke = '#f59e0b';
         } else if (!active) {
@@ -842,6 +1191,22 @@
           banner.innerHTML = 'Em espera. Pronto para iniciar.';
         }
 
+        const cmdMissionPill = document.getElementById('command-mission-pill');
+        if (cmdMissionPill) {
+          const msn = data.mission || {};
+          const mState = msn.state || 'IDLE';
+          if (mState !== 'IDLE') {
+            const act = msn.active_mission || {};
+            const tgt = msn.current_target || act.dropoff || act.pickup || '--';
+            const locNode = (data.localization && data.localization.current_node) ? data.localization.current_node : '--';
+            cmdMissionPill.style.display = 'inline-flex';
+            cmdMissionPill.className = (mState === 'AT_PICKUP_WAITING' || mState === 'AT_DROPOFF_WAITING') ? 'pill pill-warn' : 'pill pill-sim';
+            cmdMissionPill.innerText = `🗺️ ${mState} • ${locNode} → ${tgt}`;
+          } else {
+            cmdMissionPill.style.display = 'none';
+          }
+        }
+
         // Métricas ESP32 & Odometria
         document.getElementById('val-bat').innerText = (data.battery_v || 0).toFixed(2) + ' V';
         document.getElementById('val-vel').innerText =
@@ -907,7 +1272,15 @@
         const fmtUs = (v) => (v !== null && v !== undefined) ? `${v.toFixed(2)} m (${Math.round(v * 100)} cm)` : 'LIVRE (>3.0m)';
         document.getElementById('val-us-left').innerText = data.us_active ? fmtUs(data.us_left_m) : '--';
         document.getElementById('val-us-right').innerText = data.us_active ? fmtUs(data.us_right_m) : '--';
-        drawUltrasonicView(data.us_left_m, data.us_right_m, data.us_active);
+        if (Date.now() - lastObstacleConfigTouchAt > 1200) {
+          if (data.obstacle_stop_distance_m !== undefined || typeof data.stop_on_obstacle === 'boolean') {
+            renderObstacleConfigUI(
+              data.obstacle_stop_distance_m !== undefined ? data.obstacle_stop_distance_m : 0.25,
+              typeof data.stop_on_obstacle === 'boolean' ? data.stop_on_obstacle : true
+            );
+          }
+        }
+        drawUltrasonicView(data.us_left_m, data.us_right_m, data.us_active, obstacleStopDistM);
 
         // Medidor de Desvio da Linha
         const norm = Math.max(-1.0, Math.min(1.0, data.line_error || 0.0));
@@ -933,9 +1306,12 @@
         updateUxAffordanceAndSummaries(data);
         syncMotionProfileUI(data);
         updateMotorsTabPill(data);
+        updateLogisticsTabPill(data);
         ingestTelemetrySample(data);
         if (activeTab === 'motors') {
           renderMotorsTab(data);
+        } else if (activeTab === 'logistics') {
+          renderLogisticsTab(data);
         }
 
       } catch (err) {
@@ -945,6 +1321,8 @@
         if (pingPill) { pingPill.innerText = 'OFF'; pingPill.className = 'pill pill-off'; }
         const mtrPill = document.getElementById('motors-tab-pill');
         if (mtrPill) { mtrPill.innerText = 'OFF'; mtrPill.className = 'pill pill-off'; }
+        const logPill = document.getElementById('logistics-tab-pill');
+        if (logPill) { logPill.innerText = 'OFF'; logPill.className = 'pill pill-off'; }
         setDriverStationOffline();
       }
     }
@@ -1470,7 +1848,7 @@
           { key: 'crc_errors', name: 'Erros CRC16 Serial', topic: '/agv/hardware_status', unit: 'cnt', color: '#ef4444' },
           { key: 'us_left_m', name: 'Ultrassônico Esq. (US1)', topic: '/agv/ultrasonic_left', unit: 'm', color: '#2dd4bf' },
           { key: 'us_right_m', name: 'Ultrassônico Dir. (US2)', topic: '/agv/ultrasonic_right', unit: 'm', color: '#fbbf24' },
-          { key: 'obstacle', name: 'Flag Obstáculo (<0.25m)', topic: '/agv/obstacle_detected', unit: 'bool', color: '#f87171' },
+          { key: 'obstacle', name: 'Flag Obstáculo Ultrassônico', topic: '/agv/obstacle_detected', unit: 'bool', color: '#f87171' },
         ]
       },
       {
@@ -1557,14 +1935,21 @@
     function switchTab(tab) {
       activeTab = tab;
       document.getElementById('tab-btn-cockpit').classList.toggle('active', tab === 'cockpit');
+      document.getElementById('tab-btn-logistics').classList.toggle('active', tab === 'logistics');
       document.getElementById('tab-btn-motors').classList.toggle('active', tab === 'motors');
       document.getElementById('tab-btn-scope').classList.toggle('active', tab === 'scope');
       document.getElementById('tab-btn-agvlog').classList.toggle('active', tab === 'agvlog');
       document.getElementById('tab-cockpit').classList.toggle('active', tab === 'cockpit');
+      document.getElementById('tab-logistics').classList.toggle('active', tab === 'logistics');
       document.getElementById('tab-motors').classList.toggle('active', tab === 'motors');
       document.getElementById('tab-scope').classList.toggle('active', tab === 'scope');
       document.getElementById('tab-agvlog').classList.toggle('active', tab === 'agvlog');
-      if (tab === 'motors') {
+      if (tab === 'logistics') {
+        requestAnimationFrame(() => {
+          if (lastStatusSnapshot) renderLogisticsTab(lastStatusSnapshot);
+          else applyMapViewBox();
+        });
+      } else if (tab === 'motors') {
         requestAnimationFrame(() => {
           if (lastStatusSnapshot) renderMotorsTab(lastStatusSnapshot);
           else drawMotorsDualCanvas();
@@ -2657,7 +3042,7 @@
       sizes: {},
       heights: {},
       spotlightId: null,
-      wasdEnabled: false,
+      wasdEnabled: true,
     };
 
     function showToast(message, variant = 'info') {
@@ -2760,6 +3145,11 @@
       });
 
       // Destaque do botão de preset ativo
+      const btnKbd = document.getElementById('btn-kbd-wasd');
+      if (btnKbd) {
+        btnKbd.innerText = uxState.wasdEnabled ? '⌨️ WASD: ON' : '⌨️ WASD: OFF';
+        btnKbd.classList.toggle('active', Boolean(uxState.wasdEnabled));
+      }
       ['completo', 'pilotagem', 'sintonia', 'monitor'].forEach(p => {
         const b = document.getElementById('ws-preset-' + p);
         if (b) b.classList.toggle('active', uxState.preset === p);
@@ -3190,9 +3580,11 @@
         closeAllSpotlights();
         return;
       }
-      if (!uxState.wasdEnabled || activeTab !== 'cockpit') return;
-      const tag = (ev.target && ev.target.tagName) ? ev.target.tagName.toUpperCase() : '';
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (!uxState.wasdEnabled) return;
+      if (ev.ctrlKey || ev.altKey || ev.metaKey) return;
+      const tgt = ev.target;
+      const tag = (tgt && tgt.tagName) ? tgt.tagName.toUpperCase() : '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (tgt && tgt.isContentEditable)) return;
       const valid = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
       if (!valid.includes(ev.code)) return;
       ev.preventDefault();
@@ -4134,6 +4526,2242 @@
       });
     }
 
+    // =========================================================================
+    // ABA MAPA & MISSÕES (GOOGLE MAPS CLEAN + PAN/ZOOM + LIVE MAPPING)
+    // =========================================================================
+    const logisticsState = {
+      selectionStage: 'pickup', // 'pickup' | 'dropoff' | 'ready'
+      activeDrawer: null, // null | 'queue'
+      editMode: false,
+      draftMap: null,
+      dirtyMap: false,
+      svgStaticFingerprint: '',
+      lastSelectNodesKey: '',
+      lastMapListKey: '',
+      selectedEditNodeId: null,
+      selectedPinId: null,
+      selectedEdgeIdx: null,
+      draggingWaypoint: null,
+      draggingNodeId: null,
+      selectedPickup: '',
+      selectedDropoff: '',
+      lastMissionError: '',
+      calibrationBarRequested: false,
+      wasLearning: false,
+    };
+
+    const mapView = {
+      cx: 0,
+      cy: 0,
+      scale: 60, // px por metro
+      minScale: 12,
+      maxScale: 420,
+      followAgv: false,
+      dragging: false,
+      justDragged: false,
+      initialized: false,
+      lastMapName: '',
+      vbX: -7.5,
+      vbY: -5.5,
+      vbW: 15,
+      vbH: 11,
+      lastSvgW: 1000,
+      lastSvgH: 650,
+    };
+
+    function escAttr(str) {
+      return escapeHtml(str).replace(/"/g, '&quot;');
+    }
+
+    function escJsAttr(str) {
+      return String(str ?? '')
+        .replace(/\\/g, '\\\\')
+        .replace(/'/g, "\\'")
+        .replace(/&/g, '&amp;')
+        .replace(/"/g, '&quot;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+    }
+
+    async function postDashboardCommand(payload, fallbackToast = null) {
+      try {
+        const res = await fetch('/api/command', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const out = await res.json();
+        if (res.ok && out.status === 'ok') {
+          showToast(out.message || fallbackToast || 'Comando executado', 'ok');
+          updateTelemetry();
+          return out;
+        }
+        showToast(out.message || 'Erro ao executar comando', 'danger');
+        return out;
+      } catch (e) {
+        showToast('Sem resposta do servidor AGV', 'danger');
+        console.error(e);
+        return null;
+      }
+    }
+
+    function updateLogisticsTabPill(data) {
+      const pill = document.getElementById('logistics-tab-pill');
+      if (!pill) return;
+      const msn = (data && data.mission) ? data.mission : {};
+      const mState = msn.state || 'IDLE';
+      const isPaused = mState === 'PAUSED' || mState === 'PAUSED_MANUAL' || Boolean(msn.paused) || Boolean(msn.manual_paused);
+      if (mState === 'AT_PICKUP_WAITING' || mState === 'AT_DROPOFF_WAITING') {
+        pill.innerText = 'CONFIRMAR';
+        pill.className = 'pill pill-warn';
+      } else if (mState === 'IDLE') {
+        pill.innerText = 'IDLE';
+        pill.className = 'pill pill-neutral';
+      } else if (isPaused) {
+        pill.innerText = 'PAUSADA';
+        pill.className = 'pill pill-warn';
+      } else {
+        pill.innerText = mState.replace(/_/g, ' ').slice(0, 12);
+        pill.className = 'pill pill-on';
+      }
+    }
+
+    function getMapSvgSize() {
+      const svg = document.getElementById('agv-map-svg');
+      if (svg) {
+        const rect = svg.getBoundingClientRect();
+        if (rect.width > 40 && rect.height > 40) {
+          mapView.lastSvgW = rect.width;
+          mapView.lastSvgH = rect.height;
+        }
+      }
+      return { w: mapView.lastSvgW, h: mapView.lastSvgH };
+    }
+
+    function applyMapViewBox() {
+      const svg = document.getElementById('agv-map-svg');
+      if (!svg) return;
+      const { w, h } = getMapSvgSize();
+      const vbW = Math.max(0.5, w / mapView.scale);
+      const vbH = Math.max(0.5, h / mapView.scale);
+      const vbX = mapView.cx - vbW * 0.5;
+      const vbY = mapView.cy - vbH * 0.5;
+      mapView.vbX = vbX;
+      mapView.vbY = vbY;
+      mapView.vbW = vbW;
+      mapView.vbH = vbH;
+      svg.setAttribute('viewBox', `${vbX.toFixed(4)} ${vbY.toFixed(4)} ${vbW.toFixed(4)} ${vbH.toFixed(4)}`);
+
+      const followBtn = document.getElementById('btn-map-follow-agv');
+      if (followBtn) followBtn.classList.toggle('active', Boolean(mapView.followAgv));
+
+      updatePinPopoverPosition();
+    }
+
+    function isDraftMapActive() {
+      return Boolean(
+        logisticsState.draftMap &&
+        (logisticsState.editMode || logisticsState.selectedEdgeIdx !== null || logisticsState.dirtyMap)
+      );
+    }
+
+    function ensureDraftMap() {
+      if (logisticsState.draftMap) return logisticsState.draftMap;
+      const srcMap = (lastStatusSnapshot && lastStatusSnapshot.map_data)
+        ? lastStatusSnapshot.map_data
+        : { name: 'pista_real', nodes: [], edges: [] };
+      logisticsState.draftMap = JSON.parse(JSON.stringify(srcMap));
+      return logisticsState.draftMap;
+    }
+
+    function getActiveLogisticsMapAndLoc() {
+      const data = lastStatusSnapshot || {};
+      const loc = data.localization || {};
+      const liveMap = data.map_data || { name: 'armazem_logistico', nodes: [], edges: [] };
+      const activeMap = isDraftMapActive() ? logisticsState.draftMap : liveMap;
+      return { activeMap, loc, data };
+    }
+
+    function clientToWorld(clientX, clientY) {
+      const svg = document.getElementById('agv-map-svg');
+      if (!svg) return { x: 0, y: 0 };
+      const rect = svg.getBoundingClientRect();
+      if (rect.width < 10 || rect.height < 10) return { x: 0, y: 0 };
+      const sx = rect.width / mapView.vbW;
+      const sy = rect.height / mapView.vbH;
+      const s = Math.min(sx, sy);
+      const offX = (rect.width - mapView.vbW * s) * 0.5;
+      const offY = (rect.height - mapView.vbH * s) * 0.5;
+      const svgX = mapView.vbX + (clientX - rect.left - offX) / s;
+      const svgY = mapView.vbY + (clientY - rect.top - offY) / s;
+      return {
+        x: Math.round(svgX * 1000) / 1000,
+        y: Math.round((-svgY) * 1000) / 1000,
+      };
+    }
+
+    function computeMapContentBounds(mapData, loc) {
+      const nodes = Array.isArray(mapData.nodes) ? mapData.nodes : [];
+      const edges = Array.isArray(mapData.edges) ? mapData.edges : [];
+      const fp = (mapData.floorplan && typeof mapData.floorplan === 'object') ? mapData.floorplan : null;
+      const xs = [];
+      const ys = [];
+      nodes.forEach(n => { xs.push(Number(n.x || 0)); ys.push(-Number(n.y || 0)); });
+      edges.forEach(e => {
+        if (Array.isArray(e.waypoints)) {
+          e.waypoints.forEach(pt => {
+            if (Array.isArray(pt) && pt.length >= 2) {
+              xs.push(Number(pt[0] || 0));
+              ys.push(-Number(pt[1] || 0));
+            }
+          });
+        }
+      });
+      const track = (loc && Array.isArray(loc.live_track) && loc.live_track.length > 0)
+        ? loc.live_track
+        : (Array.isArray(mapData.live_track) ? mapData.live_track : []);
+      track.forEach(pt => {
+        if (Array.isArray(pt) && pt.length >= 2) {
+          xs.push(Number(pt[0] || 0));
+          ys.push(-Number(pt[1] || 0));
+        }
+      });
+      if (fp && Array.isArray(fp.bounds) && fp.bounds.length >= 4) {
+        const bx = Number(fp.bounds[0]), by = Number(fp.bounds[1]), bw = Number(fp.bounds[2]), bh = Number(fp.bounds[3]);
+        xs.push(bx, bx + bw);
+        ys.push(-(by + bh), -by);
+      }
+      if (fp && Array.isArray(fp.blocks)) {
+        fp.blocks.forEach(b => {
+          const bx = Number(b.x || 0), by = Number(b.y || 0), bw = Number(b.w || 0), bh = Number(b.h || 0);
+          xs.push(bx, bx + bw);
+          ys.push(-(by + bh), -by);
+        });
+      }
+      if (loc && (loc.localized || loc.learning_active || xs.length === 0)) {
+        xs.push(Number(loc.x || 0));
+        ys.push(-Number(loc.y || 0));
+      }
+      if (xs.length === 0 || ys.length === 0) {
+        return { minX: -4, maxX: 4, minY: -3, maxY: 3, spanX: 8, spanY: 6 };
+      }
+      const minX = Math.min(...xs);
+      const maxX = Math.max(...xs);
+      const minY = Math.min(...ys);
+      const maxY = Math.max(...ys);
+      const spanX = Math.max(3.5, maxX - minX);
+      const spanY = Math.max(2.5, maxY - minY);
+      return { minX, maxX, minY, maxY, spanX, spanY };
+    }
+
+    function fitMapBounds(mapOverride = null, locOverride = null) {
+      const ctx = getActiveLogisticsMapAndLoc();
+      const mapData = mapOverride || ctx.activeMap;
+      const loc = locOverride || ctx.loc;
+      const b = computeMapContentBounds(mapData, loc);
+      const { w, h } = getMapSvgSize();
+      const padM = Math.max(1.1, Math.max(b.spanX, b.spanY) * 0.14);
+      const needW = b.spanX + padM * 2;
+      const needH = b.spanY + padM * 2;
+      const fitScale = Math.min(w / needW, h / needH);
+      mapView.cx = (b.minX + b.maxX) * 0.5;
+      mapView.cy = (b.minY + b.maxY) * 0.5;
+      mapView.scale = Math.max(mapView.minScale, Math.min(mapView.maxScale, fitScale));
+      mapView.followAgv = false;
+      mapView.initialized = true;
+      applyMapViewBox();
+    }
+
+    function focusAgvOnMap() {
+      const { loc } = getActiveLogisticsMapAndLoc();
+      mapView.followAgv = true;
+      mapView.cx = Number(loc.x || 0);
+      mapView.cy = -Number(loc.y || 0);
+      if (mapView.scale < 52) mapView.scale = 78;
+      mapView.initialized = true;
+      applyMapViewBox();
+    }
+
+    function zoomMapBy(factor, clientX = null, clientY = null) {
+      const svg = document.getElementById('agv-map-svg');
+      const nextScale = Math.max(mapView.minScale, Math.min(mapView.maxScale, mapView.scale * factor));
+      if (Math.abs(nextScale - mapView.scale) < 1e-4) return;
+
+      if (svg && clientX !== null && clientY !== null) {
+        const rect = svg.getBoundingClientRect();
+        if (rect.width > 10 && rect.height > 10) {
+          const px = clientX - rect.left;
+          const py = clientY - rect.top;
+          const wx = mapView.vbX + (px / rect.width) * mapView.vbW;
+          const wy = mapView.vbY + (py / rect.height) * mapView.vbH;
+          const newVbW = rect.width / nextScale;
+          const newVbH = rect.height / nextScale;
+          const newVbX = wx - (px / rect.width) * newVbW;
+          const newVbY = wy - (py / rect.height) * newVbH;
+          mapView.cx = newVbX + newVbW * 0.5;
+          mapView.cy = newVbY + newVbH * 0.5;
+        }
+      }
+      mapView.scale = nextScale;
+      mapView.initialized = true;
+      applyMapViewBox();
+    }
+
+    function closeAllLogisticsDrawers(keepEdit = false) {
+      const qEl = document.getElementById('drawer-queue');
+      const qBtn = document.getElementById('btn-drawer-queue');
+      if (qEl) qEl.classList.remove('open');
+      if (qBtn) qBtn.classList.remove('active');
+      logisticsState.activeDrawer = null;
+      if (!keepEdit && logisticsState.editMode) {
+        logisticsState.editMode = false;
+        logisticsState.draftMap = null;
+        logisticsState.dirtyMap = false;
+        logisticsState.selectedEdgeIdx = null;
+        const editPanel = document.getElementById('map-editor-panel');
+        if (editPanel) editPanel.classList.remove('open');
+      }
+    }
+
+    function toggleLogisticsDrawer(drawerName, forceOpen = null) {
+      const targetEl = document.getElementById('drawer-' + drawerName);
+      const targetBtn = document.getElementById('btn-drawer-' + drawerName);
+      if (!targetEl) return;
+      const shouldOpen = forceOpen !== null ? Boolean(forceOpen) : !targetEl.classList.contains('open');
+      closeAllLogisticsDrawers(false);
+      if (shouldOpen) {
+        closePinPopover();
+        targetEl.classList.add('open');
+        if (targetBtn) targetBtn.classList.add('active');
+        logisticsState.activeDrawer = drawerName;
+      }
+      if (lastStatusSnapshot) renderLogisticsTab(lastStatusSnapshot);
+    }
+
+    function closePinPopover() {
+      const pop = document.getElementById('map-pin-popover');
+      if (pop) pop.classList.remove('open', 'flip-below');
+      if (logisticsState.selectedPinId !== null) {
+        logisticsState.selectedPinId = null;
+        if (lastStatusSnapshot) renderLogisticsTab(lastStatusSnapshot);
+      }
+    }
+
+    function updatePinPopoverPosition() {
+      const pop = document.getElementById('map-pin-popover');
+      const svg = document.getElementById('agv-map-svg');
+      const vp = document.getElementById('logistics-viewport');
+      if (!pop || !svg || !vp || !logisticsState.selectedPinId) return;
+
+      const { activeMap } = getActiveLogisticsMapAndLoc();
+      const node = (activeMap.nodes || []).find(n => n.id === logisticsState.selectedPinId);
+      if (!node) {
+        pop.classList.remove('open', 'flip-below');
+        return;
+      }
+
+      const rect = svg.getBoundingClientRect();
+      const vpRect = vp.getBoundingClientRect();
+      if (rect.width < 20 || rect.height < 20) return;
+
+      const sx = rect.width / mapView.vbW;
+      const sy = rect.height / mapView.vbH;
+      const s = Math.min(sx, sy);
+      const offX = (rect.width - mapView.vbW * s) * 0.5;
+      const offY = (rect.height - mapView.vbH * s) * 0.5;
+      const px = (rect.left - vpRect.left) + offX + (Number(node.x || 0) - mapView.vbX) * s;
+      const py = (rect.top - vpRect.top) + offY + (-Number(node.y || 0) - mapView.vbY) * s;
+
+      const halfW = 142;
+      const clampedX = Math.max(halfW + 10, Math.min(vpRect.width - halfW - 10, px));
+      const flipBelow = py < 195;
+      const clampedY = flipBelow
+        ? Math.max(70, Math.min(vpRect.height - 150, py))
+        : Math.max(150, Math.min(vpRect.height - 86, py));
+
+      pop.style.left = `${clampedX.toFixed(1)}px`;
+      pop.style.top = `${clampedY.toFixed(1)}px`;
+      pop.classList.toggle('flip-below', flipBelow);
+      pop.classList.add('open');
+    }
+
+    function openPinPopover(nodeId) {
+      const { activeMap } = getActiveLogisticsMapAndLoc();
+      const node = (activeMap.nodes || []).find(n => n.id === nodeId);
+      if (!node) return;
+      closeAllLogisticsDrawers(true);
+      logisticsState.selectedPinId = nodeId;
+
+      const roleMap = {
+        base: { label: 'Base', cls: 'pill pill-on' },
+        pickup: { label: 'Coleta', cls: 'pill pill-warn' },
+        dropoff: { label: 'Entrega', cls: 'pill pill-sim' },
+        junction: { label: 'Interseção', cls: 'pill pill-neutral' },
+        intersection: { label: 'Interseção', cls: 'pill pill-neutral' },
+      };
+      const roleKey = String(node.role || 'pickup').toLowerCase();
+      const rm = roleMap[roleKey] || roleMap.pickup;
+      const titleEl = document.getElementById('pin-pop-title');
+      const roleEl = document.getElementById('pin-pop-role');
+      const arucoEl = document.getElementById('pin-pop-aruco');
+      const coordsEl = document.getElementById('pin-pop-coords');
+      if (titleEl) titleEl.innerText = node.name && node.name !== node.id ? `${node.id} — ${node.name}` : node.id;
+      if (roleEl) { roleEl.innerText = rm.label; roleEl.className = rm.cls; }
+      if (arucoEl) {
+        const hasTag = node.aruco_id !== null && node.aruco_id !== undefined && String(node.aruco_id) !== '';
+        arucoEl.innerText = hasTag ? `ArUco #${node.aruco_id}` : 'Virtual';
+        arucoEl.className = hasTag ? 'pill pill-sim' : 'pill pill-neutral';
+      }
+      if (coordsEl) coordsEl.innerText = `(${Number(node.x || 0).toFixed(2)}, ${Number(node.y || 0).toFixed(2)}) m`;
+
+      updatePinPopoverPosition();
+      if (lastStatusSnapshot) renderLogisticsTab(lastStatusSnapshot);
+    }
+
+    function setMissionStationFromPin(which) {
+      const nodeId = logisticsState.selectedPinId;
+      if (!nodeId) return;
+      const pSel = document.getElementById('mission-pickup-select');
+      const dSel = document.getElementById('mission-dropoff-select');
+      if (which === 'pickup') {
+        logisticsState.selectedPickup = nodeId;
+        if (pSel) pSel.value = nodeId;
+        if (logisticsState.selectedDropoff === nodeId) {
+          logisticsState.selectedDropoff = '';
+          if (dSel) dSel.value = '';
+        }
+      } else if (which === 'dropoff') {
+        logisticsState.selectedDropoff = nodeId;
+        if (dSel) dSel.value = nodeId;
+        if (logisticsState.selectedPickup === nodeId) {
+          logisticsState.selectedPickup = '';
+          if (pSel) pSel.value = '';
+        }
+      }
+      onMissionSelectManualChange(which);
+      closePinPopover();
+    }
+
+    function setInitialPositionFromPin() {
+      const nodeId = logisticsState.selectedPinId;
+      if (!nodeId) return;
+      postDashboardCommand({ action: 'set_initial_node', node_id: nodeId });
+      closePinPopover();
+    }
+
+    function editNodeFromPin() {
+      const nodeId = logisticsState.selectedPinId;
+      closePinPopover();
+      if (!logisticsState.editMode) toggleMapEditMode(true);
+      const { activeMap } = getActiveLogisticsMapAndLoc();
+      const node = (activeMap.nodes || []).find(n => n.id === nodeId);
+      if (node) fillNodeEditorForm(node);
+      if (lastStatusSnapshot) renderLogisticsTab(lastStatusSnapshot);
+    }
+
+    function deleteNodeFromPin() {
+      const nodeId = logisticsState.selectedPinId;
+      if (!nodeId) return;
+      closePinPopover();
+      deleteEditedNode(nodeId);
+    }
+
+    function onMissionSelectManualChange(which) {
+      const pSel = document.getElementById('mission-pickup-select');
+      const dSel = document.getElementById('mission-dropoff-select');
+      let pVal = (pSel && pSel.value) ? pSel.value : (logisticsState.selectedPickup || '');
+      let dVal = (dSel && dSel.value) ? dSel.value : (logisticsState.selectedDropoff || '');
+      if (which === 'pickup' && pSel) pVal = pSel.value;
+      if (which === 'dropoff' && dSel) dVal = dSel.value;
+      if (pVal && dVal) {
+        if (pVal === dVal) {
+          if (which === 'pickup') {
+            dVal = '';
+            if (dSel) dSel.value = '';
+          } else if (which === 'dropoff') {
+            pVal = '';
+            if (pSel) pSel.value = '';
+          }
+          logisticsState.selectionStage = pVal ? 'dropoff' : 'pickup';
+        } else {
+          logisticsState.selectionStage = 'ready';
+        }
+      } else if (pVal) {
+        logisticsState.selectionStage = 'dropoff';
+      } else {
+        logisticsState.selectionStage = 'pickup';
+      }
+      logisticsState.selectedPickup = pVal;
+      logisticsState.selectedDropoff = dVal;
+      if (pSel && pSel.value !== pVal) pSel.value = pVal;
+      if (dSel && dSel.value !== dVal) dSel.value = dVal;
+      if (lastStatusSnapshot) renderLogisticsTab(lastStatusSnapshot);
+    }
+
+    function swapMissionStations() {
+      const pSel = document.getElementById('mission-pickup-select');
+      const dSel = document.getElementById('mission-dropoff-select');
+      const curP = logisticsState.selectedPickup || (pSel ? pSel.value : '');
+      const curD = logisticsState.selectedDropoff || (dSel ? dSel.value : '');
+      logisticsState.selectedPickup = curD;
+      logisticsState.selectedDropoff = curP;
+      if (pSel) pSel.value = curD;
+      if (dSel) dSel.value = curP;
+      if (curD && curP) logisticsState.selectionStage = 'ready';
+      else if (curD) logisticsState.selectionStage = 'dropoff';
+      else logisticsState.selectionStage = 'pickup';
+      if (lastStatusSnapshot) renderLogisticsTab(lastStatusSnapshot);
+    }
+
+    function clearMissionSelection() {
+      const pSel = document.getElementById('mission-pickup-select');
+      const dSel = document.getElementById('mission-dropoff-select');
+      logisticsState.selectedPickup = '';
+      logisticsState.selectedDropoff = '';
+      if (pSel) pSel.value = '';
+      if (dSel) dSel.value = '';
+      logisticsState.selectionStage = 'pickup';
+      if (lastStatusSnapshot) renderLogisticsTab(lastStatusSnapshot);
+    }
+
+    function onMissionWaitModeChange() {
+      const modeEl = document.getElementById('mission-wait-mode');
+      const wrapEl = document.getElementById('mission-dwell-wrap');
+      if (!modeEl || !wrapEl) return;
+      wrapEl.style.display = (modeEl.value === 'timer') ? 'inline-flex' : 'none';
+      const inp = document.getElementById('mission-dwell-sec');
+      if (inp) inp.disabled = (modeEl.value !== 'timer');
+    }
+
+    function onSelectLogisticsMap(mapName) {
+      if (!mapName) return;
+      closeAllLogisticsDrawers(false);
+      closePinPopover();
+      logisticsState.selectedEdgeIdx = null;
+      logisticsState.dirtyMap = false;
+      logisticsState.draftMap = null;
+      logisticsState.selectedPickup = '';
+      logisticsState.selectedDropoff = '';
+      mapView.initialized = false;
+      postDashboardCommand({ action: 'map_select', map_name: mapName });
+    }
+
+    function toggleMapEditMode(forceOpen = null) {
+      const nextEdit = forceOpen !== null ? Boolean(forceOpen) : !logisticsState.editMode;
+      closeAllLogisticsDrawers(true);
+      closePinPopover();
+      logisticsState.editMode = nextEdit;
+      const panel = document.getElementById('map-editor-panel');
+      if (panel) panel.classList.toggle('open', logisticsState.editMode);
+      if (logisticsState.editMode) {
+        ensureDraftMap();
+        syncEditorDropdownsAndEdges();
+        showToast('Modo Editor ativado: clique ou arraste nós e trechos', 'info');
+      } else {
+        if (!logisticsState.dirtyMap && logisticsState.selectedEdgeIdx === null) {
+          logisticsState.draftMap = null;
+        }
+      }
+      if (lastStatusSnapshot) renderLogisticsTab(lastStatusSnapshot);
+    }
+
+    function discardMapEdits() {
+      const srcMap = (lastStatusSnapshot && lastStatusSnapshot.map_data)
+        ? lastStatusSnapshot.map_data
+        : { name: 'pista_real', nodes: [], edges: [] };
+      logisticsState.draftMap = JSON.parse(JSON.stringify(srcMap));
+      logisticsState.dirtyMap = false;
+      logisticsState.selectedEdgeIdx = null;
+      syncEditorDropdownsAndEdges();
+      if (lastStatusSnapshot) renderLogisticsTab(lastStatusSnapshot);
+      showToast('Alterações descartadas', 'warn');
+    }
+
+    async function saveEditedMap(customToast = null) {
+      const mapToSave = logisticsState.draftMap;
+      if (!mapToSave) return null;
+      try {
+        const res = await fetch('/api/command', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'map_save', map: mapToSave }),
+        });
+        const out = await res.json();
+        if (res.ok && out.status === 'ok') {
+          logisticsState.dirtyMap = false;
+          if (lastStatusSnapshot) {
+            const prevAvail = (lastStatusSnapshot.map_data && lastStatusSnapshot.map_data.available_maps) || undefined;
+            lastStatusSnapshot.map_data = JSON.parse(JSON.stringify(mapToSave));
+            if (prevAvail && !lastStatusSnapshot.map_data.available_maps) {
+              lastStatusSnapshot.map_data.available_maps = prevAvail;
+            }
+          }
+          showToast(customToast || out.message || 'Mapa salvo', 'ok');
+          updateTelemetry();
+          return out;
+        }
+        showToast((out && out.message) || 'Erro ao salvar mapa', 'danger');
+        return out;
+      } catch (e) {
+        showToast('Sem resposta do servidor AGV', 'danger');
+        console.error(e);
+        return null;
+      }
+    }
+
+    function saveMapChanges() {
+      return saveEditedMap();
+    }
+
+    function startOrFocusCalibration() {
+      const { loc } = getActiveLogisticsMapAndLoc();
+      logisticsState.calibrationBarRequested = true;
+      closePinPopover();
+      closeAllLogisticsDrawers(true);
+      if (!loc.learning_active) {
+        const sel = document.getElementById('log-map-select');
+        const mapName = sel ? sel.value : 'pista_real';
+        mapView.followAgv = true;
+        if (mapView.scale < 58) mapView.scale = 82;
+        postDashboardCommand({ action: 'map_learn_start', map_name: mapName });
+      }
+      if (lastStatusSnapshot) renderLogisticsTab(lastStatusSnapshot);
+    }
+
+    function startMapLearning() {
+      startOrFocusCalibration();
+    }
+
+    function markMapIntersection() {
+      postDashboardCommand({ action: 'map_mark_intersection' });
+    }
+
+    function stopMapLearning(save) {
+      logisticsState.calibrationBarRequested = false;
+      postDashboardCommand({ action: 'map_learn_stop', save: Boolean(save) });
+      if (lastStatusSnapshot) renderLogisticsTab(lastStatusSnapshot);
+    }
+
+    function dispatchMission() {
+      const pickup = logisticsState.selectedPickup || (document.getElementById('mission-pickup-select') || {}).value || '';
+      const dropoff = logisticsState.selectedDropoff || (document.getElementById('mission-dropoff-select') || {}).value || '';
+      const waitMode = (document.getElementById('mission-wait-mode') || {}).value || 'manual';
+      const dwellSec = parseFloat((document.getElementById('mission-dwell-sec') || {}).value || '5') || 5.0;
+      const returnToBase = Boolean((document.getElementById('mission-return-base') || {}).checked);
+      if (!pickup || !dropoff) {
+        showToast('Clique nos pontos do mapa para escolher Coleta e Entrega', 'warn');
+        return;
+      }
+      if (pickup === dropoff) {
+        showToast('Coleta e Entrega devem ser estações diferentes', 'warn');
+        return;
+      }
+      postDashboardCommand({
+        action: 'mission_dispatch',
+        pickup,
+        dropoff,
+        wait_mode: waitMode,
+        dwell_sec: dwellSec,
+        return_to_base: returnToBase,
+      });
+    }
+
+    function missionAction(action) {
+      postDashboardCommand({ action });
+    }
+
+    function fillNodeEditorForm(node) {
+      if (!node) return;
+      logisticsState.selectedEditNodeId = node.id;
+      const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+      setVal('ed-node-id', node.id || '');
+      setVal('ed-node-name', node.name || '');
+      setVal('ed-node-role', (node.role === 'intersection') ? 'junction' : (node.role || 'pickup'));
+      setVal('ed-node-aruco', node.aruco_id != null ? String(node.aruco_id) : '');
+      setVal('ed-node-x', Number(node.x || 0).toFixed(2));
+      setVal('ed-node-y', Number(node.y || 0).toFixed(2));
+    }
+
+    function syncEditorDropdownsAndEdges() {
+      const draft = logisticsState.draftMap;
+      if (!draft) return;
+      const nodes = Array.isArray(draft.nodes) ? draft.nodes : [];
+      const edges = Array.isArray(draft.edges) ? draft.edges : [];
+      const fromSel = document.getElementById('ed-edge-from');
+      const toSel = document.getElementById('ed-edge-to');
+      if (fromSel && toSel) {
+        const prevFrom = fromSel.value;
+        const prevTo = toSel.value;
+        const opts = nodes.map(n => `<option value="${escAttr(n.id)}">${escapeHtml(n.id)} (${escapeHtml(n.name || n.id)})</option>`).join('');
+        fromSel.innerHTML = opts;
+        toSel.innerHTML = opts;
+        if (nodes.some(n => n.id === prevFrom)) fromSel.value = prevFrom;
+        if (nodes.some(n => n.id === prevTo)) toSel.value = prevTo;
+        else if (nodes.length > 1) toSel.value = nodes[1].id;
+      }
+      const listEl = document.getElementById('ed-edge-list');
+      if (listEl) {
+        if (edges.length === 0) {
+          listEl.innerHTML = '<div class="hint">Nenhuma aresta cadastrada.</div>';
+        } else {
+          listEl.innerHTML = edges.map((e, idx) => `
+            <div class="ed-edge-row">
+              <span>${escapeHtml(e.from)} → ${escapeHtml(e.to)} | ${Number(e.distance_m || 0).toFixed(2)}m | ${escapeHtml(e.branch_hint || 'CENTER')}</span>
+              <button class="btn-mini" onclick="removeEditorEdge(${idx})" title="Remover aresta">✕</button>
+            </div>
+          `).join('');
+        }
+      }
+    }
+
+    function upsertEditorNode() {
+      const draft = logisticsState.draftMap;
+      if (!draft) return;
+      const id = String((document.getElementById('ed-node-id') || {}).value || '').trim();
+      if (!id) {
+        showToast('Informe o ID do nó', 'warn');
+        return;
+      }
+      const name = String((document.getElementById('ed-node-name') || {}).value || id).trim();
+      const role = String((document.getElementById('ed-node-role') || {}).value || 'pickup').trim();
+      const arucoRaw = String((document.getElementById('ed-node-aruco') || {}).value || '').trim();
+      const arucoId = arucoRaw === '' ? null : parseInt(arucoRaw, 10);
+      const x = parseFloat((document.getElementById('ed-node-x') || {}).value || '0') || 0;
+      const y = parseFloat((document.getElementById('ed-node-y') || {}).value || '0') || 0;
+      if (!Array.isArray(draft.nodes)) draft.nodes = [];
+      const existing = draft.nodes.find(n => n.id === id);
+      const nodeObj = {
+        id,
+        name,
+        role,
+        aruco_id: (arucoId !== null && Number.isFinite(arucoId)) ? arucoId : null,
+        x: Math.round(x * 1000) / 1000,
+        y: Math.round(y * 1000) / 1000,
+        dwell_time_sec: (role === 'junction' || role === 'intersection') ? 0.0 : 5.0,
+      };
+      if (existing) Object.assign(existing, nodeObj);
+      else draft.nodes.push(nodeObj);
+      logisticsState.selectedEditNodeId = id;
+      logisticsState.dirtyMap = true;
+      syncEditorDropdownsAndEdges();
+      if (lastStatusSnapshot) renderLogisticsTab(lastStatusSnapshot);
+      showToast(`Nó ${id} atualizado no rascunho`, 'ok');
+    }
+
+    function ensureEdgeWaypoints(edge, nodes) {
+      if (!edge) return [];
+      const nA = (nodes || []).find(n => n.id === edge.from);
+      const nB = (nodes || []).find(n => n.id === edge.to);
+      if (!Array.isArray(edge.waypoints) || edge.waypoints.length < 2) {
+        if (nA && nB) {
+          edge.waypoints = [
+            [Math.round(Number(nA.x || 0) * 1000) / 1000, Math.round(Number(nA.y || 0) * 1000) / 1000],
+            [Math.round(Number(nB.x || 0) * 1000) / 1000, Math.round(Number(nB.y || 0) * 1000) / 1000],
+          ];
+        } else {
+          edge.waypoints = [];
+        }
+      } else {
+        edge.waypoints = edge.waypoints
+          .filter(pt => Array.isArray(pt) && pt.length >= 2)
+          .map(pt => [Math.round(Number(pt[0] || 0) * 1000) / 1000, Math.round(Number(pt[1] || 0) * 1000) / 1000]);
+      }
+      return edge.waypoints;
+    }
+
+    function recomputeEdgeDistance(edge, nodes) {
+      if (!edge) return 0;
+      const wps = ensureEdgeWaypoints(edge, nodes);
+      let dist = computeTrackPolylineLength(wps);
+      if (dist <= 0) {
+        const nA = (nodes || []).find(n => n.id === edge.from);
+        const nB = (nodes || []).find(n => n.id === edge.to);
+        if (nA && nB) {
+          dist = Math.hypot(Number(nB.x || 0) - Number(nA.x || 0), Number(nB.y || 0) - Number(nA.y || 0));
+        }
+      }
+      edge.distance_m = Math.round(Math.max(0.05, dist) * 100) / 100;
+      return edge.distance_m;
+    }
+
+    function deleteEditedNode(nodeIdOverride = null) {
+      const draft = ensureDraftMap();
+      if (!draft) return;
+      const nodeId = nodeIdOverride
+        || String((document.getElementById('ed-node-id') || {}).value || '').trim()
+        || logisticsState.selectedEditNodeId;
+      if (!nodeId) return;
+
+      const nodes = Array.isArray(draft.nodes) ? draft.nodes : [];
+      const edges = Array.isArray(draft.edges) ? draft.edges : [];
+      const nodeMap = {};
+      nodes.forEach(n => { nodeMap[n.id] = n; });
+
+      const inEdges = edges.filter(e => e.to === nodeId);
+      const outEdges = edges.filter(e => e.from === nodeId);
+      const remainingEdges = edges.filter(e => e.from !== nodeId && e.to !== nodeId);
+      const existingPairs = new Set(remainingEdges.map(e => `${e.from}->${e.to}`));
+
+      const getEdgeWps = (e) => {
+        if (Array.isArray(e.waypoints) && e.waypoints.length >= 2) {
+          return e.waypoints
+            .filter(pt => Array.isArray(pt) && pt.length >= 2)
+            .map(pt => [Math.round(Number(pt[0] || 0) * 1000) / 1000, Math.round(Number(pt[1] || 0) * 1000) / 1000]);
+        }
+        const a = nodeMap[e.from];
+        const b = nodeMap[e.to];
+        if (a && b) {
+          return [
+            [Math.round(Number(a.x || 0) * 1000) / 1000, Math.round(Number(a.y || 0) * 1000) / 1000],
+            [Math.round(Number(b.x || 0) * 1000) / 1000, Math.round(Number(b.y || 0) * 1000) / 1000],
+          ];
+        }
+        return [];
+      };
+
+      const stitchedEdges = [];
+      for (const eIn of inEdges) {
+        for (const eOut of outEdges) {
+          if (eIn.from === eOut.to) continue;
+          const pairKey = `${eIn.from}->${eOut.to}`;
+          if (existingPairs.has(pairKey)) continue;
+          existingPairs.add(pairKey);
+
+          const wpsIn = getEdgeWps(eIn);
+          const wpsOut = getEdgeWps(eOut);
+          const concat = [...wpsIn];
+          for (let i = 0; i < wpsOut.length; i++) {
+            const pt = wpsOut[i];
+            if (i === 0 && concat.length > 0) {
+              const last = concat[concat.length - 1];
+              if (Math.hypot(pt[0] - last[0], pt[1] - last[1]) < 0.015) continue;
+            }
+            concat.push(pt);
+          }
+
+          let distSum = Number(eIn.distance_m || 0) + Number(eOut.distance_m || 0);
+          if (!(distSum > 0)) distSum = computeTrackPolylineLength(concat);
+          stitchedEdges.push({
+            from: eIn.from,
+            to: eOut.to,
+            distance_m: Math.round(Math.max(0.05, distSum) * 100) / 100,
+            branch_hint: 'CENTER',
+            branch_window_m: 0.0,
+            waypoints: concat,
+          });
+        }
+      }
+
+      draft.nodes = nodes.filter(n => n.id !== nodeId);
+      draft.edges = [...remainingEdges, ...stitchedEdges];
+      logisticsState.dirtyMap = true;
+      logisticsState.selectedEdgeIdx = null;
+      if (logisticsState.selectedEditNodeId === nodeId) logisticsState.selectedEditNodeId = null;
+      if (logisticsState.selectedPinId === nodeId) logisticsState.selectedPinId = null;
+      if (logisticsState.selectedPickup === nodeId) {
+        logisticsState.selectedPickup = '';
+        const pSel = document.getElementById('mission-pickup-select');
+        if (pSel) pSel.value = '';
+      }
+      if (logisticsState.selectedDropoff === nodeId) {
+        logisticsState.selectedDropoff = '';
+        const dSel = document.getElementById('mission-dropoff-select');
+        if (dSel) dSel.value = '';
+      }
+      syncEditorDropdownsAndEdges();
+      if (lastStatusSnapshot) renderLogisticsTab(lastStatusSnapshot);
+      const toastMsg = stitchedEdges.length > 0 ? 'Nó removido e caminho costurado!' : `Nó ${nodeId} removido e mapa salvo!`;
+      saveEditedMap(toastMsg);
+    }
+
+    function removeEditorNode() {
+      deleteEditedNode();
+    }
+
+    function calcEditorEdgeDistance() {
+      const draft = logisticsState.draftMap;
+      if (!draft) return;
+      const fromId = (document.getElementById('ed-edge-from') || {}).value;
+      const toId = (document.getElementById('ed-edge-to') || {}).value;
+      const nA = (draft.nodes || []).find(n => n.id === fromId);
+      const nB = (draft.nodes || []).find(n => n.id === toId);
+      if (!nA || !nB) return;
+      const d = Math.hypot((nB.x || 0) - (nA.x || 0), (nB.y || 0) - (nA.y || 0));
+      const distEl = document.getElementById('ed-edge-dist');
+      if (distEl) distEl.value = Math.max(0.1, d).toFixed(2);
+    }
+
+    function addEditorEdge() {
+      const draft = logisticsState.draftMap;
+      if (!draft) return;
+      const from = (document.getElementById('ed-edge-from') || {}).value || '';
+      const to = (document.getElementById('ed-edge-to') || {}).value || '';
+      if (!from || !to || from === to) {
+        showToast('Selecione origem e destino distintos', 'warn');
+        return;
+      }
+      const dist = Math.max(0.1, parseFloat((document.getElementById('ed-edge-dist') || {}).value || '1.0') || 1.0);
+      const hint = (document.getElementById('ed-edge-hint') || {}).value || 'CENTER';
+      const nA = (draft.nodes || []).find(n => n.id === from);
+      const nB = (draft.nodes || []).find(n => n.id === to);
+      const wps = (nA && nB) ? [[Number(nA.x || 0), Number(nA.y || 0)], [Number(nB.x || 0), Number(nB.y || 0)]] : [];
+      if (!Array.isArray(draft.edges)) draft.edges = [];
+      const idx = draft.edges.findIndex(e => e.from === from && e.to === to);
+      const edgeObj = {
+        from,
+        to,
+        distance_m: Math.round(dist * 100) / 100,
+        branch_hint: hint,
+        branch_window_m: hint === 'CENTER' ? 0.0 : 1.2,
+        waypoints: wps,
+      };
+      if (idx >= 0) draft.edges[idx] = edgeObj;
+      else draft.edges.push(edgeObj);
+      logisticsState.dirtyMap = true;
+      syncEditorDropdownsAndEdges();
+      if (lastStatusSnapshot) renderLogisticsTab(lastStatusSnapshot);
+      showToast(`Aresta ${from} → ${to} adicionada`, 'ok');
+    }
+
+    function removeEditorEdge(idx) {
+      const draft = logisticsState.draftMap;
+      if (!draft || !Array.isArray(draft.edges)) return;
+      draft.edges.splice(idx, 1);
+      if (logisticsState.selectedEdgeIdx === idx) logisticsState.selectedEdgeIdx = null;
+      else if (logisticsState.selectedEdgeIdx !== null && logisticsState.selectedEdgeIdx > idx) logisticsState.selectedEdgeIdx--;
+      logisticsState.dirtyMap = true;
+      syncEditorDropdownsAndEdges();
+      if (lastStatusSnapshot) renderLogisticsTab(lastStatusSnapshot);
+    }
+
+    function updateEdgeToolbarDom() {
+      const tb = document.getElementById('map-edge-toolbar');
+      if (!tb) return;
+      const idx = logisticsState.selectedEdgeIdx;
+      const { activeMap } = getActiveLogisticsMapAndLoc();
+      const edges = Array.isArray(activeMap.edges) ? activeMap.edges : [];
+      if (idx === null || idx === undefined || idx < 0 || idx >= edges.length) {
+        tb.classList.remove('open');
+        if (logisticsState.selectedEdgeIdx !== null) logisticsState.selectedEdgeIdx = null;
+        return;
+      }
+      const e = edges[idx];
+      const lbl = document.getElementById('edge-toolbar-label');
+      if (lbl) {
+        lbl.innerText = `${e.from} → ${e.to} (${Number(e.distance_m || 0).toFixed(2)} m)`;
+      }
+      tb.classList.add('open');
+    }
+
+    function selectMapEdge(idx, ev = null) {
+      if (ev) {
+        ev.stopPropagation();
+        ev.preventDefault();
+      }
+      if (mapView.justDragged) return;
+      const draft = ensureDraftMap();
+      const edges = Array.isArray(draft.edges) ? draft.edges : [];
+      if (idx < 0 || idx >= edges.length) return;
+      closePinPopover();
+      logisticsState.selectedEdgeIdx = idx;
+      ensureEdgeWaypoints(edges[idx], draft.nodes || []);
+      if (lastStatusSnapshot) renderLogisticsTab(lastStatusSnapshot);
+      else updateEdgeToolbarDom();
+    }
+
+    function deselectMapEdge() {
+      logisticsState.selectedEdgeIdx = null;
+      if (!logisticsState.editMode && !logisticsState.dirtyMap) {
+        logisticsState.draftMap = null;
+      }
+      if (lastStatusSnapshot) renderLogisticsTab(lastStatusSnapshot);
+      else updateEdgeToolbarDom();
+    }
+
+    function alignSelectedEdgeStraight() {
+      const idx = logisticsState.selectedEdgeIdx;
+      const draft = ensureDraftMap();
+      if (idx === null || !draft || !Array.isArray(draft.edges) || !draft.edges[idx]) return;
+      const edge = draft.edges[idx];
+      const nodes = draft.nodes || [];
+      const nA = nodes.find(n => n.id === edge.from);
+      const nB = nodes.find(n => n.id === edge.to);
+      if (nA && nB) {
+        edge.waypoints = [
+          [Math.round(Number(nA.x || 0) * 1000) / 1000, Math.round(Number(nA.y || 0) * 1000) / 1000],
+          [Math.round(Number(nB.x || 0) * 1000) / 1000, Math.round(Number(nB.y || 0) * 1000) / 1000],
+        ];
+      } else if (Array.isArray(edge.waypoints) && edge.waypoints.length >= 2) {
+        edge.waypoints = [edge.waypoints[0], edge.waypoints[edge.waypoints.length - 1]];
+      }
+      recomputeEdgeDistance(edge, nodes);
+      logisticsState.dirtyMap = true;
+      syncEditorDropdownsAndEdges();
+      if (lastStatusSnapshot) renderLogisticsTab(lastStatusSnapshot);
+      showToast('Trecho alinhado em linha reta', 'ok');
+    }
+
+    function douglasPeucker(points, epsilon) {
+      if (!Array.isArray(points) || points.length <= 2) return points ? points.slice() : [];
+      const first = points[0];
+      const last = points[points.length - 1];
+      const dx = last[0] - first[0];
+      const dy = last[1] - first[1];
+      const segLen = Math.hypot(dx, dy);
+
+      let maxDist = -1;
+      let maxIdx = -1;
+      for (let i = 1; i < points.length - 1; i++) {
+        const pt = points[i];
+        let d = 0;
+        if (segLen < 1e-9) {
+          d = Math.hypot(pt[0] - first[0], pt[1] - first[1]);
+        } else {
+          d = Math.abs(dy * pt[0] - dx * pt[1] + last[0] * first[1] - last[1] * first[0]) / segLen;
+        }
+        if (d > maxDist) {
+          maxDist = d;
+          maxIdx = i;
+        }
+      }
+
+      if (maxDist > epsilon && maxIdx > 0) {
+        const left = douglasPeucker(points.slice(0, maxIdx + 1), epsilon);
+        const right = douglasPeucker(points.slice(maxIdx), epsilon);
+        return [...left.slice(0, -1), ...right];
+      }
+      return [first, last];
+    }
+
+    function smoothSelectedEdge() {
+      const idx = logisticsState.selectedEdgeIdx;
+      const draft = ensureDraftMap();
+      if (idx === null || !draft || !Array.isArray(draft.edges) || !draft.edges[idx]) return;
+      const edge = draft.edges[idx];
+      const wps = ensureEdgeWaypoints(edge, draft.nodes || []);
+      if (wps.length <= 2) {
+        showToast('Trecho já está simplificado', 'info');
+        return;
+      }
+      const simplified = douglasPeucker(wps, 0.12).map(pt => [
+        Math.round(Number(pt[0]) * 1000) / 1000,
+        Math.round(Number(pt[1]) * 1000) / 1000,
+      ]);
+      const removed = wps.length - simplified.length;
+      edge.waypoints = simplified;
+      recomputeEdgeDistance(edge, draft.nodes || []);
+      logisticsState.dirtyMap = true;
+      syncEditorDropdownsAndEdges();
+      if (lastStatusSnapshot) renderLogisticsTab(lastStatusSnapshot);
+      showToast(removed > 0 ? `Traçado suavizado (${removed} pontos removidos)` : 'Traçado já está otimizado', 'ok');
+    }
+
+    function insertMidpointSelectedEdge() {
+      const idx = logisticsState.selectedEdgeIdx;
+      const draft = ensureDraftMap();
+      if (idx === null || !draft || !Array.isArray(draft.edges) || !draft.edges[idx]) return;
+      const edge = draft.edges[idx];
+      const wps = ensureEdgeWaypoints(edge, draft.nodes || []);
+      if (wps.length < 2) return;
+      let bestSeg = 0;
+      let bestLen = -1;
+      for (let i = 0; i < wps.length - 1; i++) {
+        const len = Math.hypot(wps[i + 1][0] - wps[i][0], wps[i + 1][1] - wps[i][1]);
+        if (len > bestLen) {
+          bestLen = len;
+          bestSeg = i;
+        }
+      }
+      const mid = [
+        Math.round(((wps[bestSeg][0] + wps[bestSeg + 1][0]) * 0.5) * 1000) / 1000,
+        Math.round(((wps[bestSeg][1] + wps[bestSeg + 1][1]) * 0.5) * 1000) / 1000,
+      ];
+      wps.splice(bestSeg + 1, 0, mid);
+      edge.waypoints = wps;
+      recomputeEdgeDistance(edge, draft.nodes || []);
+      logisticsState.dirtyMap = true;
+      syncEditorDropdownsAndEdges();
+      if (lastStatusSnapshot) renderLogisticsTab(lastStatusSnapshot);
+      showToast('Ponto intermediário adicionado — arraste o círculo azul', 'info');
+    }
+
+    function deleteSelectedEdge() {
+      const idx = logisticsState.selectedEdgeIdx;
+      const draft = ensureDraftMap();
+      if (idx === null || !draft || !Array.isArray(draft.edges) || !draft.edges[idx]) return;
+      const removed = draft.edges[idx];
+      draft.edges.splice(idx, 1);
+      logisticsState.selectedEdgeIdx = null;
+      logisticsState.dirtyMap = true;
+      syncEditorDropdownsAndEdges();
+      if (lastStatusSnapshot) renderLogisticsTab(lastStatusSnapshot);
+      showToast(`Aresta ${removed.from} → ${removed.to} removida do rascunho`, 'warn');
+    }
+
+    function startDragWaypoint(edgeIdx, wpIdx, ev) {
+      if (ev) {
+        ev.stopPropagation();
+        ev.preventDefault();
+      }
+      if (ev && ev.pointerType === 'mouse' && ev.button !== 0) return;
+      const draft = ensureDraftMap();
+      const edge = (draft.edges || [])[edgeIdx];
+      if (!edge) return;
+      const wps = ensureEdgeWaypoints(edge, draft.nodes || []);
+      if (wpIdx <= 0 || wpIdx >= wps.length - 1) return;
+      logisticsState.draggingWaypoint = {
+        edgeIdx,
+        wpIdx,
+        pointerId: ev ? ev.pointerId : null,
+        startX: ev ? ev.clientX : 0,
+        startY: ev ? ev.clientY : 0,
+        moved: false,
+      };
+      const svg = document.getElementById('agv-map-svg');
+      if (svg && ev && ev.pointerId != null) {
+        try { svg.setPointerCapture(ev.pointerId); } catch (_) {}
+      }
+    }
+
+    function removeWaypoint(edgeIdx, wpIdx, ev) {
+      if (ev) {
+        ev.stopPropagation();
+        ev.preventDefault();
+      }
+      const draft = ensureDraftMap();
+      const edge = (draft.edges || [])[edgeIdx];
+      if (!edge) return;
+      const wps = ensureEdgeWaypoints(edge, draft.nodes || []);
+      if (wpIdx <= 0 || wpIdx >= wps.length - 1) return;
+      wps.splice(wpIdx, 1);
+      edge.waypoints = wps;
+      recomputeEdgeDistance(edge, draft.nodes || []);
+      logisticsState.dirtyMap = true;
+      syncEditorDropdownsAndEdges();
+      if (lastStatusSnapshot) renderLogisticsTab(lastStatusSnapshot);
+      showToast('Ponto intermediário removido', 'info');
+    }
+
+    function startDragNode(nodeId, ev) {
+      if (!logisticsState.editMode) return;
+      if (ev) {
+        ev.stopPropagation();
+        ev.preventDefault();
+      }
+      if (ev && ev.pointerType === 'mouse' && ev.button !== 0) return;
+      const draft = ensureDraftMap();
+      const node = (draft.nodes || []).find(n => n.id === nodeId);
+      if (!node) return;
+      logisticsState.draggingNodeId = {
+        nodeId,
+        pointerId: ev ? ev.pointerId : null,
+        startX: ev ? ev.clientX : 0,
+        startY: ev ? ev.clientY : 0,
+        moved: false,
+      };
+      const svg = document.getElementById('agv-map-svg');
+      if (svg && ev && ev.pointerId != null) {
+        try { svg.setPointerCapture(ev.pointerId); } catch (_) {}
+      }
+    }
+
+    function handleMapNodeClick(nodeId) {
+      const { activeMap } = getActiveLogisticsMapAndLoc();
+      const node = (activeMap.nodes || []).find(n => n.id === nodeId);
+      if (!node) return;
+
+      if (logisticsState.editMode) {
+        fillNodeEditorForm(node);
+        if (lastStatusSnapshot) renderLogisticsTab(lastStatusSnapshot);
+        return;
+      }
+
+      openPinPopover(nodeId);
+    }
+
+    function findShortestNodePath(nodesOrMap, edgesOrStart, startOrGoal, goalId, allowUndirected = true) {
+      let nodes, edges, startId, targetId;
+      if (!Array.isArray(nodesOrMap) && nodesOrMap && typeof nodesOrMap === 'object') {
+        nodes = Array.isArray(nodesOrMap.nodes) ? nodesOrMap.nodes : [];
+        edges = Array.isArray(nodesOrMap.edges) ? nodesOrMap.edges : [];
+        startId = edgesOrStart;
+        targetId = startOrGoal;
+        allowUndirected = (goalId !== undefined) ? Boolean(goalId) : true;
+      } else {
+        nodes = Array.isArray(nodesOrMap) ? nodesOrMap : [];
+        edges = Array.isArray(edgesOrStart) ? edgesOrStart : [];
+        startId = startOrGoal;
+        targetId = goalId;
+      }
+      if (!startId || !targetId) return null;
+      if (startId === targetId) return { path: [startId], dist: 0, edges: [] };
+      const nodeMap = {};
+      nodes.forEach(n => { nodeMap[n.id] = n; });
+      if (!nodeMap[startId] || !nodeMap[targetId]) return null;
+
+      const explicitKeys = new Set();
+      edges.forEach(e => {
+        if (e && e.from && e.to) explicitKeys.add(`${e.from}->${e.to}`);
+      });
+
+      const adj = {};
+      nodes.forEach(n => { adj[n.id] = []; });
+      edges.forEach(e => {
+        const nA = nodeMap[e.from];
+        const nB = nodeMap[e.to];
+        if (!nA || !nB) return;
+        const w = (Number(e.distance_m) > 0)
+          ? Number(e.distance_m)
+          : Math.max(0.1, Math.hypot(Number(nB.x || 0) - Number(nA.x || 0), Number(nB.y || 0) - Number(nA.y || 0)));
+        const fwdWps = (Array.isArray(e.waypoints) && e.waypoints.length >= 2)
+          ? e.waypoints.map(pt => [Number(pt[0] || 0), Number(pt[1] || 0)])
+          : [[Number(nA.x || 0), Number(nA.y || 0)], [Number(nB.x || 0), Number(nB.y || 0)]];
+        adj[e.from].push({ from: e.from, to: e.to, w, waypoints: fwdWps, reverse: false });
+        if (allowUndirected && !explicitKeys.has(`${e.to}->${e.from}`)) {
+          adj[e.to].push({ from: e.to, to: e.from, w, waypoints: fwdWps.slice().reverse(), reverse: true });
+        }
+      });
+
+      const dist = {};
+      const prev = {};
+      const prevEdge = {};
+      const visited = new Set();
+      nodes.forEach(n => { dist[n.id] = Infinity; });
+      dist[startId] = 0;
+
+      while (true) {
+        let u = null;
+        let best = Infinity;
+        for (const id of Object.keys(dist)) {
+          if (!visited.has(id) && dist[id] < best) {
+            best = dist[id];
+            u = id;
+          }
+        }
+        if (u === null || u === targetId) break;
+        visited.add(u);
+        for (const edge of (adj[u] || [])) {
+          if (visited.has(edge.to)) continue;
+          const alt = dist[u] + edge.w;
+          if (alt < dist[edge.to]) {
+            dist[edge.to] = alt;
+            prev[edge.to] = u;
+            prevEdge[edge.to] = edge;
+          }
+        }
+      }
+
+      if (!Number.isFinite(dist[targetId])) return null;
+      const path = [];
+      const edgePath = [];
+      let cur = targetId;
+      while (cur !== undefined) {
+        path.unshift(cur);
+        if (cur === startId) break;
+        if (prevEdge[cur]) edgePath.unshift(prevEdge[cur]);
+        cur = prev[cur];
+      }
+      return path[0] === startId ? { path, dist: dist[targetId], edges: edgePath } : null;
+    }
+
+    function computeClientMissionRoute(mapData, loc, msn, pickupId, dropoffId, returnToBase) {
+      const nodes = Array.isArray(mapData.nodes) ? mapData.nodes : [];
+      const edges = Array.isArray(mapData.edges) ? mapData.edges : [];
+      const edgeDistMap = {};
+      const nodeMap = {};
+      nodes.forEach(n => { nodeMap[n.id] = n; });
+      edges.forEach(e => {
+        const nA = nodeMap[e.from];
+        const nB = nodeMap[e.to];
+        const d = (Number(e.distance_m) > 0)
+          ? Number(e.distance_m)
+          : ((nA && nB) ? Math.hypot(Number(nB.x || 0) - Number(nA.x || 0), Number(nB.y || 0) - Number(nA.y || 0)) : 0);
+        edgeDistMap[`${e.from}->${e.to}`] = d;
+        if (edgeDistMap[`${e.to}->${e.from}`] === undefined) {
+          edgeDistMap[`${e.to}->${e.from}`] = d;
+        }
+      });
+
+      const sumPathDist = (pathArr) => {
+        let sum = 0;
+        for (let i = 0; i < pathArr.length - 1; i++) {
+          const d = edgeDistMap[`${pathArr[i]}->${pathArr[i + 1]}`];
+          if (d !== undefined) {
+            sum += d;
+          } else {
+            const a = nodeMap[pathArr[i]];
+            const b = nodeMap[pathArr[i + 1]];
+            if (a && b) sum += Math.hypot(Number(b.x || 0) - Number(a.x || 0), Number(b.y || 0) - Number(a.y || 0));
+          }
+        }
+        return sum;
+      };
+
+      const planned = Array.isArray(msn.planned_path) ? msn.planned_path : [];
+      if (planned.length >= 2) {
+        let distM = sumPathDist(planned);
+        if (loc && loc.localized && Number.isFinite(Number(loc.x)) && Number.isFinite(Number(loc.y))) {
+          const firstEdgeDist = edgeDistMap[`${planned[0]}->${planned[1]}`] || 0;
+          if (loc.current_node === planned[0] && loc.next_node === planned[1]) {
+            const rem = Math.max(0, firstEdgeDist - Math.max(0, Number(loc.distance_on_edge_m || 0)));
+            distM = Math.max(0, rem + sumPathDist(planned.slice(1)));
+          } else if (loc.current_node === planned[1] && loc.next_node === planned[0]) {
+            const rem = Math.max(0, Math.min(firstEdgeDist, Number(loc.distance_on_edge_m || 0)));
+            distM = Math.max(0, rem + sumPathDist(planned.slice(1)));
+          } else if (Number(msn.dist_to_target_m) > 0) {
+            distM = Number(msn.dist_to_target_m);
+          }
+        }
+        return { path: planned, distM, isPreview: false };
+      }
+
+      if (!pickupId || !dropoffId) {
+        return { path: [], distM: 0, isPreview: true };
+      }
+
+      const leg2 = findShortestNodePath(nodes, edges, pickupId, dropoffId, true);
+      if (!leg2) return { path: [], distM: 0, isPreview: true };
+
+      let fullPath = [...leg2.path];
+      let firstLegCost = null;
+      if (
+        loc && loc.localized && loc.current_node && loc.next_node
+        && nodeMap[loc.current_node] && nodeMap[loc.next_node]
+      ) {
+        const u = loc.current_node;
+        const v = loc.next_node;
+        const edgeDist = edgeDistMap[`${u}->${v}`] || 0;
+        const distFromU = Math.max(0, Math.min(edgeDist, Number(loc.distance_on_edge_m || 0)));
+        const distToV = Math.max(0, edgeDist - distFromU);
+
+        let candFwd = null;
+        if (v === pickupId) {
+          candFwd = { path: [u, v], cost: distToV };
+        } else {
+          const legFwd = findShortestNodePath(nodes, edges, v, pickupId, true);
+          if (legFwd && legFwd.path.length >= 2 && legFwd.path[1] !== u) {
+            candFwd = { path: [u, ...legFwd.path], cost: distToV + legFwd.dist };
+          }
+        }
+
+        let candBwd = null;
+        if (u === pickupId) {
+          candBwd = { path: [v, u], cost: distFromU + 0.35 };
+        } else {
+          const legBwd = findShortestNodePath(nodes, edges, u, pickupId, true);
+          if (legBwd && legBwd.path.length >= 2 && legBwd.path[1] !== v) {
+            candBwd = { path: [v, ...legBwd.path], cost: distFromU + 0.35 + legBwd.dist };
+          }
+        }
+
+        const bestLeg1 = (candFwd && candBwd)
+          ? (candFwd.cost <= candBwd.cost ? candFwd : candBwd)
+          : (candFwd || candBwd);
+        if (bestLeg1) {
+          fullPath = [...bestLeg1.path, ...leg2.path.slice(1)];
+          firstLegCost = bestLeg1.cost;
+        }
+      } else if (loc && loc.current_node && nodeMap[loc.current_node] && loc.current_node !== pickupId) {
+        const leg1 = findShortestNodePath(nodes, edges, loc.current_node, pickupId, true);
+        if (leg1 && leg1.path.length >= 2) {
+          fullPath = [...leg1.path, ...leg2.path.slice(1)];
+        }
+      }
+
+      let extraDist = 0;
+      if (returnToBase) {
+        const baseNode = nodes.find(n => String(n.role || '').toLowerCase() === 'base');
+        if (baseNode && baseNode.id !== dropoffId) {
+          const leg3 = findShortestNodePath(nodes, edges, dropoffId, baseNode.id, true);
+          if (leg3 && leg3.path.length >= 2) {
+            fullPath = [...fullPath, ...leg3.path.slice(1)];
+            extraDist = leg3.dist;
+          }
+        }
+      }
+      const totalDistM = (firstLegCost !== null)
+        ? (firstLegCost + leg2.dist + extraDist)
+        : sumPathDist(fullPath);
+      return { path: fullPath, distM: totalDistM, isPreview: true };
+    }
+
+    function populateLogisticsSelects(mapData) {
+      const avail = Array.isArray(mapData.available_maps) && mapData.available_maps.length > 0
+        ? mapData.available_maps
+        : ['armazem_logistico', 'pista_real'];
+      const mapKey = avail.join('|') + '::' + (mapData.name || '');
+      const mapSel = document.getElementById('log-map-select');
+      if (mapSel && mapKey !== logisticsState.lastMapListKey) {
+        logisticsState.lastMapListKey = mapKey;
+        mapSel.innerHTML = avail.map(m => `<option value="${escAttr(m)}">${escapeHtml(m)}</option>`).join('');
+        if (mapData.name && avail.includes(mapData.name)) {
+          mapSel.value = mapData.name;
+        }
+      }
+
+      const nodes = Array.isArray(mapData.nodes) ? mapData.nodes : [];
+      const nodesKey = (mapData.name || '') + '::' + nodes.map(n => `${n.id}:${n.role}:${n.name}`).join('|');
+      if (nodesKey === logisticsState.lastSelectNodesKey) return;
+      logisticsState.lastSelectNodesKey = nodesKey;
+
+      const stationNodes = nodes.filter(n => n.role !== 'junction' && n.role !== 'intersection');
+      const selectableNodes = stationNodes.length > 0 ? stationNodes : nodes;
+
+      const fillSel = (elId, stateKey) => {
+        const sel = document.getElementById(elId);
+        if (!sel) return;
+        const prev = logisticsState[stateKey] || sel.value || '';
+        sel.innerHTML = '<option value="">--</option>' + selectableNodes.map(n =>
+          `<option value="${escAttr(n.id)}">${escapeHtml(n.id)} — ${escapeHtml(n.name || n.id)}</option>`
+        ).join('');
+        const valid = Boolean(prev && selectableNodes.some(n => n.id === prev));
+        if (valid) {
+          sel.value = prev;
+          logisticsState[stateKey] = prev;
+        } else {
+          sel.value = '';
+          if (nodes.length > 0) logisticsState[stateKey] = '';
+        }
+      };
+
+      fillSel('mission-pickup-select', 'selectedPickup');
+      fillSel('mission-dropoff-select', 'selectedDropoff');
+      if (logisticsState.selectedPickup && logisticsState.selectedDropoff) logisticsState.selectionStage = 'ready';
+      else if (logisticsState.selectedPickup) logisticsState.selectionStage = 'dropoff';
+      else logisticsState.selectionStage = 'pickup';
+    }
+
+    function getEdgeSvgPoints(edge, nodeMap) {
+      if (Array.isArray(edge.waypoints) && edge.waypoints.length >= 2) {
+        const pts = [];
+        edge.waypoints.forEach(pt => {
+          if (Array.isArray(pt) && pt.length >= 2) {
+            pts.push([Number(pt[0] || 0), -Number(pt[1] || 0)]);
+          }
+        });
+        if (pts.length >= 2) return pts;
+      }
+      const nA = nodeMap[edge.from];
+      const nB = nodeMap[edge.to];
+      if (!nA || !nB) return [];
+      return [[Number(nA.x || 0), -Number(nA.y || 0)], [Number(nB.x || 0), -Number(nB.y || 0)]];
+    }
+
+    function samplePolylineAt(pts, fraction = 0.5) {
+      if (!pts || pts.length < 2) return { x: 0, y: 0, angleDeg: 0 };
+      let total = 0;
+      const segs = [];
+      for (let i = 0; i < pts.length - 1; i++) {
+        const dx = pts[i + 1][0] - pts[i][0];
+        const dy = pts[i + 1][1] - pts[i][1];
+        const len = Math.hypot(dx, dy);
+        segs.push({ x1: pts[i][0], y1: pts[i][1], x2: pts[i + 1][0], y2: pts[i + 1][1], dx, dy, len });
+        total += len;
+      }
+      if (total <= 1e-6) return { x: pts[0][0], y: pts[0][1], angleDeg: 0 };
+      const target = Math.max(0, Math.min(1, fraction)) * total;
+      let acc = 0;
+      for (let i = 0; i < segs.length; i++) {
+        const s = segs[i];
+        if (acc + s.len >= target || i === segs.length - 1) {
+          const local = s.len > 1e-6 ? (target - acc) / s.len : 0;
+          return {
+            x: s.x1 + s.dx * local,
+            y: s.y1 + s.dy * local,
+            angleDeg: (Math.atan2(s.dy, s.dx) * 180.0) / Math.PI,
+          };
+        }
+        acc += s.len;
+      }
+      return { x: pts[0][0], y: pts[0][1], angleDeg: 0 };
+    }
+
+    function slicePolylineFromPoint(pts, px, py) {
+      if (!Array.isArray(pts) || pts.length < 2) {
+        return { sliced: Array.isArray(pts) ? pts.slice() : [], projX: px, projY: py, dPerp: Infinity, distBefore: 0, distAfter: 0 };
+      }
+      let bestSeg = 0;
+      let bestProjX = pts[0][0];
+      let bestProjY = pts[0][1];
+      let bestDPerp = Infinity;
+      let bestDistBefore = 0;
+      let totalLen = 0;
+      const segLens = [];
+
+      for (let i = 0; i < pts.length - 1; i++) {
+        const ax = pts[i][0], ay = pts[i][1];
+        const bx = pts[i + 1][0], by = pts[i + 1][1];
+        const dx = bx - ax, dy = by - ay;
+        const segLen = Math.hypot(dx, dy);
+        segLens.push(segLen);
+        let projX = ax, projY = ay, localT = 0;
+        if (segLen > 1e-6) {
+          localT = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / (segLen * segLen)));
+          projX = ax + localT * dx;
+          projY = ay + localT * dy;
+        }
+        const dPerp = Math.hypot(px - projX, py - projY);
+        if (dPerp < bestDPerp) {
+          bestDPerp = dPerp;
+          bestSeg = i;
+          bestProjX = projX;
+          bestProjY = projY;
+          bestDistBefore = totalLen + localT * segLen;
+        }
+        totalLen += segLen;
+      }
+
+      const distAfter = Math.max(0, totalLen - bestDistBefore);
+      const sliced = [[bestProjX, bestProjY]];
+      for (let i = bestSeg + 1; i < pts.length; i++) {
+        const prev = sliced[sliced.length - 1];
+        const cur = [pts[i][0], pts[i][1]];
+        if (Math.hypot(cur[0] - prev[0], cur[1] - prev[1]) > 1e-3) {
+          sliced.push(cur);
+        }
+      }
+      if (sliced.length === 1) {
+        const last = pts[pts.length - 1];
+        sliced.push([last[0], last[1]]);
+      }
+      return {
+        sliced,
+        projX: bestProjX,
+        projY: bestProjY,
+        dPerp: bestDPerp,
+        distBefore: bestDistBefore,
+        distAfter,
+      };
+    }
+
+    function computeTrackPolylineLength(pts) {
+      if (!Array.isArray(pts) || pts.length < 2) return 0;
+      let total = 0;
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i], b = pts[i + 1];
+        if (Array.isArray(a) && Array.isArray(b) && a.length >= 2 && b.length >= 2) {
+          total += Math.hypot(Number(b[0] || 0) - Number(a[0] || 0), Number(b[1] || 0) - Number(a[1] || 0));
+        }
+      }
+      return total;
+    }
+
+    function renderLogisticsMapSvg(mapData, loc, msn, routeInfo) {
+      const svg = document.getElementById('agv-map-svg');
+      if (!svg) return;
+
+      const nodes = Array.isArray(mapData.nodes) ? mapData.nodes : [];
+      const edges = Array.isArray(mapData.edges) ? mapData.edges : [];
+      const fp = (mapData.floorplan && typeof mapData.floorplan === 'object') ? mapData.floorplan : null;
+      const plannedPath = (routeInfo && Array.isArray(routeInfo.path)) ? routeInfo.path : [];
+      const pickupId = (msn.active_mission && msn.active_mission.pickup)
+        || logisticsState.selectedPickup
+        || (document.getElementById('mission-pickup-select') || {}).value || '';
+      const dropoffId = (msn.active_mission && msn.active_mission.dropoff)
+        || logisticsState.selectedDropoff
+        || (document.getElementById('mission-dropoff-select') || {}).value || '';
+
+      const b = computeMapContentBounds(mapData, loc);
+      const mapName = String(mapData.name || 'default');
+      if (!mapView.initialized || mapView.lastMapName !== mapName) {
+        mapView.lastMapName = mapName;
+        if (loc.learning_active) {
+          focusAgvOnMap();
+        } else {
+          fitMapBounds(mapData, loc);
+        }
+      }
+
+      if (loc.learning_active && !logisticsState.wasLearning) {
+        mapView.followAgv = true;
+        if (mapView.scale < 58) mapView.scale = 82;
+      }
+      logisticsState.wasLearning = Boolean(loc.learning_active);
+
+      if (mapView.followAgv && !mapView.dragging) {
+        const targetCx = Number(loc.x || 0);
+        const targetCy = -Number(loc.y || 0);
+        const dx = targetCx - mapView.cx;
+        const dy = targetCy - mapView.cy;
+        if (Math.hypot(dx, dy) < 0.004) {
+          mapView.cx = targetCx;
+          mapView.cy = targetCy;
+        } else {
+          mapView.cx += dx * 0.38;
+          mapView.cy += dy * 0.38;
+        }
+      }
+      applyMapViewBox();
+
+      const scaleSpan = Math.max(6.5, b.spanX, b.spanY);
+      const scaleUnit = Math.max(0.55, Math.min(1.5, scaleSpan / 11.5));
+      const trackCasingW = 0.36 * scaleUnit;
+      const nodeMap = {};
+      nodes.forEach(n => { nodeMap[n.id] = n; });
+
+      const staticFp = JSON.stringify({
+        nodes,
+        edges,
+        fp,
+        plannedPath,
+        pickupId,
+        dropoffId,
+        currentNode: loc.current_node,
+        nextNode: loc.next_node,
+        editMode: logisticsState.editMode,
+        selectedEditNodeId: logisticsState.selectedEditNodeId,
+        selectedPinId: logisticsState.selectedPinId,
+        selectedEdgeIdx: logisticsState.selectedEdgeIdx,
+      });
+
+      if (staticFp !== logisticsState.svgStaticFingerprint) {
+        logisticsState.svgStaticFingerprint = staticFp;
+
+        const nodeR = 0.32 * scaleUnit;
+        const fontSz = 0.24 * scaleUnit;
+        const smallFontSz = fontSz * 0.78;
+        const trackAsphaltW = 0.29 * scaleUnit;
+        const trackTapeW = 0.042 * scaleUnit;
+
+        // 1. Grade métrica discreta + Floorplan
+        let gridLines = '';
+        const gxStart = Math.floor(Math.min(b.minX, -15) - 6);
+        const gxEnd = Math.ceil(Math.max(b.maxX, 15) + 6);
+        const gyStart = Math.floor(Math.min(b.minY, -12) - 6);
+        const gyEnd = Math.ceil(Math.max(b.maxY, 12) + 6);
+        for (let gx = gxStart; gx <= gxEnd; gx++) {
+          const isZero = gx === 0;
+          gridLines += `<line x1="${gx}" y1="${gyStart}" x2="${gx}" y2="${gyEnd}" stroke="${isZero ? 'rgba(74,163,255,0.16)' : 'rgba(148,163,184,0.06)'}" stroke-width="${isZero ? 0.032 : 0.02}"/>`;
+        }
+        for (let gy = gyStart; gy <= gyEnd; gy++) {
+          const isZero = gy === 0;
+          gridLines += `<line x1="${gxStart}" y1="${gy}" x2="${gxEnd}" y2="${gy}" stroke="${isZero ? 'rgba(74,163,255,0.16)' : 'rgba(148,163,184,0.06)'}" stroke-width="${isZero ? 0.032 : 0.02}"/>`;
+        }
+
+        let floorplanSvg = '';
+        if (fp) {
+          if (Array.isArray(fp.bounds) && fp.bounds.length >= 4) {
+            const bx = Number(fp.bounds[0]), by = Number(fp.bounds[1]), bw = Number(fp.bounds[2]), bh = Number(fp.bounds[3]);
+            const svgBy = -(by + bh);
+            floorplanSvg += `<rect x="${bx.toFixed(3)}" y="${svgBy.toFixed(3)}" width="${bw.toFixed(3)}" height="${bh.toFixed(3)}" rx="0.18" fill="rgba(16, 23, 33, 0.56)" stroke="rgba(148, 163, 184, 0.28)" stroke-width="${(0.06 * scaleUnit).toFixed(3)}"/>`;
+          }
+          if (Array.isArray(fp.blocks)) {
+            fp.blocks.forEach(blk => {
+              const bx = Number(blk.x || 0), by = Number(blk.y || 0), bw = Number(blk.w || 0), bh = Number(blk.h || 0);
+              const svgBy = -(by + bh);
+              const cx = bx + bw * 0.5;
+              const cy = svgBy + bh * 0.5;
+              floorplanSvg += `<rect x="${bx.toFixed(3)}" y="${svgBy.toFixed(3)}" width="${bw.toFixed(3)}" height="${bh.toFixed(3)}" rx="0.08" fill="rgba(30, 42, 58, 0.72)" stroke="rgba(118, 141, 173, 0.38)" stroke-width="${(0.035 * scaleUnit).toFixed(3)}"/>`;
+              if (blk.label) {
+                floorplanSvg += `<text x="${cx.toFixed(3)}" y="${(cy + smallFontSz * 0.32).toFixed(3)}" fill="rgba(166, 181, 201, 0.75)" font-size="${(smallFontSz * 0.92).toFixed(3)}" font-weight="600" text-anchor="middle">${escapeHtml(blk.label)}</text>`;
+              }
+            });
+          }
+          if (Array.isArray(fp.walls)) {
+            fp.walls.forEach(w => {
+              if (Array.isArray(w) && w.length >= 4) {
+                floorplanSvg += `<line x1="${Number(w[0]).toFixed(3)}" y1="${(-Number(w[1])).toFixed(3)}" x2="${Number(w[2]).toFixed(3)}" y2="${(-Number(w[3])).toFixed(3)}" stroke="rgba(148, 163, 184, 0.5)" stroke-width="${(0.08 * scaleUnit).toFixed(3)}" stroke-linecap="round"/>`;
+              }
+            });
+          }
+        }
+
+        // 2. Faixa real da pista + rota planejada / preview + edição de traçado
+        let trackCasingSvg = '';
+        let trackAsphaltSvg = '';
+        let trackGuideSvg = '';
+        let routeHighlightSvg = '';
+        let edgeLabelsSvg = '';
+        let edgeHitSvg = '';
+        let handlesSvg = '';
+
+        edges.forEach((e, idx) => {
+          const pts = getEdgeSvgPoints(e, nodeMap);
+          if (pts.length < 2) return;
+          const ptsStr = pts.map(p => `${p[0].toFixed(3)},${p[1].toFixed(3)}`).join(' ');
+          const isSelEdge = (logisticsState.selectedEdgeIdx === idx);
+
+          trackCasingSvg += `<polyline points="${ptsStr}" fill="none" stroke="${isSelEdge ? '#1d4ed8' : '#243245'}" stroke-width="${trackCasingW.toFixed(3)}" stroke-linecap="round" stroke-linejoin="round"/>`;
+          trackAsphaltSvg += `<polyline points="${ptsStr}" fill="none" stroke="#121a24" stroke-width="${trackAsphaltW.toFixed(3)}" stroke-linecap="round" stroke-linejoin="round"/>`;
+          trackGuideSvg += `<polyline points="${ptsStr}" fill="none" stroke="${isSelEdge ? '#38bdf8' : '#5b7ea8'}" stroke-width="${(isSelEdge ? trackTapeW * 1.4 : trackTapeW).toFixed(3)}" stroke-dasharray="${(0.16 * scaleUnit).toFixed(3)} ${(0.11 * scaleUnit).toFixed(3)}" stroke-linecap="round" stroke-linejoin="round" opacity="${isSelEdge ? '0.95' : '0.72'}"/>`;
+
+          const midArrow = samplePolylineAt(pts, 0.52);
+          const arrowSz = 0.11 * scaleUnit;
+          edgeLabelsSvg += `<g transform="translate(${midArrow.x.toFixed(3)}, ${midArrow.y.toFixed(3)}) rotate(${midArrow.angleDeg.toFixed(1)})"><polygon points="${arrowSz.toFixed(3)},0 ${(-arrowSz * 0.7).toFixed(3)},${(-arrowSz * 0.65).toFixed(3)} ${(-arrowSz * 0.7).toFixed(3)},${(arrowSz * 0.65).toFixed(3)}" fill="${isSelEdge ? '#38bdf8' : '#8db4e2'}" opacity="${isSelEdge ? '1' : '0.8'}"/></g>`;
+
+          const hint = String(e.branch_hint || 'CENTER').toUpperCase();
+          if (hint === 'LEFT' || hint === 'RIGHT') {
+            const hintShort = hint === 'LEFT' ? 'ESQ' : 'DIR';
+            const badgePos = samplePolylineAt(pts, 0.30);
+            const bw = 0.56 * scaleUnit;
+            const bh = 0.24 * scaleUnit;
+            edgeLabelsSvg += `
+              <g transform="translate(${badgePos.x.toFixed(3)}, ${(badgePos.y - 0.16 * scaleUnit).toFixed(3)})">
+                <rect x="${(-bw * 0.5).toFixed(3)}" y="${(-bh * 0.5).toFixed(3)}" width="${bw.toFixed(3)}" height="${bh.toFixed(3)}" rx="${(0.06 * scaleUnit).toFixed(3)}" fill="#19212b" stroke="#f2a93b" stroke-width="${(0.025 * scaleUnit).toFixed(3)}"/>
+                <text x="0" y="${(smallFontSz * 0.28).toFixed(3)}" fill="#f6c46f" font-size="${(smallFontSz * 0.82).toFixed(3)}" font-weight="800" font-family="ui-monospace, monospace" text-anchor="middle">${hintShort}</text>
+              </g>`;
+          }
+
+          if (isSelEdge) {
+            routeHighlightSvg += `<polyline points="${ptsStr}" fill="none" stroke="rgba(56, 189, 248, 0.38)" stroke-width="${(trackCasingW * 1.38).toFixed(3)}" stroke-linecap="round" stroke-linejoin="round"/>`;
+            routeHighlightSvg += `<polyline points="${ptsStr}" fill="none" stroke="#38bdf8" stroke-width="${(0.11 * scaleUnit).toFixed(3)}" stroke-linecap="round" stroke-linejoin="round"/>`;
+            const wps = Array.isArray(e.waypoints) ? e.waypoints : [];
+            for (let wpIdx = 1; wpIdx < wps.length - 1; wpIdx++) {
+              const pt = wps[wpIdx];
+              if (!Array.isArray(pt) || pt.length < 2) continue;
+              const wx = Number(pt[0] || 0);
+              const wy = -Number(pt[1] || 0);
+              handlesSvg += `<circle data-wp-handle="1" cx="${wx.toFixed(3)}" cy="${wy.toFixed(3)}" r="0.11" fill="#38bdf8" stroke="#081018" stroke-width="0.035" style="cursor:grab" onpointerdown="startDragWaypoint(${idx}, ${wpIdx}, event)" ondblclick="removeWaypoint(${idx}, ${wpIdx}, event)"><title>Arraste para ajustar • Duplo clique para remover</title></circle>`;
+            }
+          }
+
+          edgeHitSvg += `<polyline data-edge-idx="${idx}" points="${ptsStr}" fill="none" stroke="transparent" stroke-width="0.45" stroke-linecap="round" stroke-linejoin="round" style="cursor:pointer" onclick="selectMapEdge(${idx}, event)"/>`;
+        });
+
+        // 3. Nós / Estações + Interseções Virtuais
+        const roleStyle = {
+          base: { fill: '#103528', stroke: '#2fbf88', dash: '', icon: '⌂' },
+          pickup: { fill: '#33240f', stroke: '#f2a93b', dash: '', icon: '📦' },
+          dropoff: { fill: '#251536', stroke: '#a855f7', dash: '', icon: '🏁' },
+          junction: { fill: '#141d28', stroke: '#38bdf8', dash: `${(0.08 * scaleUnit).toFixed(3)} ${(0.05 * scaleUnit).toFixed(3)}`, icon: '' },
+          intersection: { fill: '#141d28', stroke: '#38bdf8', dash: `${(0.08 * scaleUnit).toFixed(3)} ${(0.05 * scaleUnit).toFixed(3)}`, icon: '' },
+        };
+
+        let nodesSvg = '';
+        nodes.forEach(n => {
+          const x = Number(n.x || 0), y = -Number(n.y || 0);
+          const roleKey = String(n.role || 'pickup').toLowerCase();
+          const st = roleStyle[roleKey] || roleStyle.pickup;
+          const isCur = (loc.current_node === n.id);
+          const isPick = (pickupId === n.id);
+          const isDrop = (dropoffId === n.id);
+          const isPinSel = (logisticsState.selectedPinId === n.id);
+          const isSelEdit = (logisticsState.editMode && logisticsState.selectedEditNodeId === n.id);
+          const isJunction = (roleKey === 'junction' || roleKey === 'intersection' || n.aruco_id === null || n.aruco_id === undefined);
+          const r = isJunction ? nodeR * 0.70 : nodeR;
+
+          let ringSvg = '';
+          if (isPick || isDrop || isCur || isSelEdit || isPinSel) {
+            const rc = isPinSel ? '#ffffff' : (isSelEdit ? '#4aa3ff' : (isDrop ? '#2fbf88' : (isPick ? '#f2a93b' : '#4aa3ff')));
+            ringSvg = `<circle class="map-node-ring" cx="0" cy="0" r="${(r * 1.42).toFixed(3)}" fill="none" stroke="${rc}" stroke-width="${(0.065 * scaleUnit).toFixed(3)}" stroke-opacity="0.95"/>`;
+          } else {
+            ringSvg = `<circle class="map-node-ring" cx="0" cy="0" r="${(r * 1.38).toFixed(3)}" fill="none" stroke="#4aa3ff" stroke-width="${(0.05 * scaleUnit).toFixed(3)}" stroke-opacity="0"/>`;
+          }
+
+          const hasTag = (n.aruco_id !== null && n.aruco_id !== undefined && String(n.aruco_id) !== '');
+          const tagBadge = hasTag ? `#${n.aruco_id}` : 'Virtual';
+          let selBadgeSvg = '';
+          if (isPick || isDrop) {
+            const selText = isPick ? 'COLETA' : 'ENTREGA';
+            const selFill = isPick ? '#f2a93b' : '#2fbf88';
+            const selInk = '#081018';
+            const sbW = 1.05 * scaleUnit;
+            const sbH = 0.28 * scaleUnit;
+            const sbY = -r - 0.56 * scaleUnit;
+            selBadgeSvg = `
+              <g transform="translate(0, ${sbY.toFixed(3)})">
+                <rect x="${(-sbW * 0.5).toFixed(3)}" y="${(-sbH * 0.5).toFixed(3)}" width="${sbW.toFixed(3)}" height="${sbH.toFixed(3)}" rx="${(0.08 * scaleUnit).toFixed(3)}" fill="${selFill}"/>
+                <text x="0" y="${(smallFontSz * 0.32).toFixed(3)}" fill="${selInk}" font-size="${(smallFontSz * 0.80).toFixed(3)}" font-weight="900" font-family="ui-monospace, monospace" text-anchor="middle">${selText}</text>
+              </g>`;
+          }
+
+          const showStationName = (roleKey !== 'junction' && roleKey !== 'intersection');
+          const dragNodeAttr = logisticsState.editMode
+            ? `onpointerdown="startDragNode('${escJsAttr(n.id)}', event)" style="cursor:grab"`
+            : '';
+          nodesSvg += `
+            <g class="map-node-group" data-node-id="${escAttr(n.id)}" transform="translate(${x.toFixed(3)}, ${y.toFixed(3)})">
+              <circle cx="0" cy="0" r="${(r * 1.65).toFixed(3)}" fill="transparent" ${dragNodeAttr}/>
+              ${ringSvg}
+              <circle cx="0" cy="0" r="${r.toFixed(3)}" fill="${st.fill}" stroke="${st.stroke}" stroke-width="${(0.065 * scaleUnit).toFixed(3)}" ${st.dash ? `stroke-dasharray="${st.dash}"` : ''} ${dragNodeAttr}/>
+              ${showStationName && st.icon ? `<text x="0" y="${(-r * 0.18).toFixed(3)}" font-size="${(fontSz * 0.72).toFixed(3)}" text-anchor="middle">${st.icon}</text>` : ''}
+              <text x="0" y="${(isJunction ? fontSz * 0.24 : fontSz * 0.58).toFixed(3)}" fill="#eef3f8" font-size="${(isJunction ? fontSz * 0.62 : fontSz * 0.76).toFixed(3)}" font-weight="800" font-family="ui-monospace, monospace" text-anchor="middle">${escapeHtml(n.id)}</text>
+              <text x="0" y="${(-r - 0.12 * scaleUnit).toFixed(3)}" fill="${hasTag ? '#9bb0c9' : '#67e8f9'}" font-size="${(smallFontSz * 0.84).toFixed(3)}" font-weight="700" font-family="ui-monospace, monospace" text-anchor="middle">${escapeHtml(tagBadge)}</text>
+              ${selBadgeSvg}
+              ${showStationName ? `<text x="0" y="${(r + fontSz * 1.02).toFixed(3)}" fill="#cfd9e6" font-size="${(smallFontSz * 0.94).toFixed(3)}" font-weight="600" text-anchor="middle">${escapeHtml((n.name || n.id).slice(0, 24))}</text>` : ''}
+            </g>
+          `;
+        });
+
+        svg.innerHTML = `
+          <g id="svg-grid-layer">${gridLines}${floorplanSvg}</g>
+          <g id="svg-edges-layer">${trackCasingSvg}${trackAsphaltSvg}${trackGuideSvg}${routeHighlightSvg}${edgeLabelsSvg}${edgeHitSvg}</g>
+          <g id="svg-route-layer"></g>
+          <g id="svg-live-track-layer"></g>
+          <g id="svg-nodes-layer">${nodesSvg}</g>
+          <g id="svg-handles-layer">${handlesSvg}</g>
+          <g id="svg-agv-layer"></g>
+        `;
+      }
+
+      // Destaque dinâmico da rota a partir da pose real do AGV
+      const routeLayer = document.getElementById('svg-route-layer');
+      if (routeLayer) {
+        if (plannedPath.length >= 2) {
+          const edgeByPair = {};
+          edges.forEach(e => {
+            const pts = getEdgeSvgPoints(e, nodeMap);
+            if (pts.length < 2) return;
+            edgeByPair[`${e.from}->${e.to}`] = { pts, reversed: false };
+            if (!edgeByPair[`${e.to}->${e.from}`]) {
+              edgeByPair[`${e.to}->${e.from}`] = { pts: pts.slice().reverse(), reversed: true };
+            }
+          });
+
+          const pickupIdx = plannedPath.indexOf(pickupId);
+          const msnState = String(msn.state || '').toUpperCase();
+          const activeLegFilter = (routeInfo && routeInfo.isPreview === false)
+            ? ((msnState === 'NAV_TO_DROPOFF' || msnState === 'AT_DROPOFF_WAITING' || msnState === 'RETURNING_BASE') ? 'dropoff' : 'pickup')
+            : null;
+          let routeSegs = [];
+          for (let i = 0; i < plannedPath.length - 1; i++) {
+            const u = plannedPath[i];
+            const v = plannedPath[i + 1];
+            const entry = edgeByPair[`${u}->${v}`];
+            let segPts = entry ? entry.pts.map(p => [p[0], p[1]]) : null;
+            if (!segPts && nodeMap[u] && nodeMap[v]) {
+              segPts = [[Number(nodeMap[u].x || 0), -Number(nodeMap[u].y || 0)], [Number(nodeMap[v].x || 0), -Number(nodeMap[v].y || 0)]];
+            }
+            if (!segPts || segPts.length < 2) continue;
+            const leg = (activeLegFilter !== null)
+              ? activeLegFilter
+              : ((pickupIdx >= 0 && i >= pickupIdx) ? 'dropoff' : 'pickup');
+            routeSegs.push({ from: u, to: v, leg, pts: segPts });
+          }
+
+          if (loc && (loc.localized || loc.learning_active) && Number.isFinite(Number(loc.x)) && Number.isFinite(Number(loc.y)) && routeSegs.length > 0) {
+            const ax = Number(loc.x);
+            const ay = -Number(loc.y);
+            let bestIdx = -1;
+            let bestSlice = null;
+            let bestScore = Infinity;
+
+            routeSegs.forEach((seg, sIdx) => {
+              const sl = slicePolylineFromPoint(seg.pts, ax, ay);
+              if (sl.dPerp <= 0.65) {
+                const pairMatch = (
+                  (seg.from === loc.current_node && seg.to === loc.next_node)
+                  || (seg.from === loc.next_node && seg.to === loc.current_node)
+                );
+                const score = sl.dPerp - (pairMatch ? 0.15 : 0);
+                if (score < bestScore) {
+                  bestScore = score;
+                  bestIdx = sIdx;
+                  bestSlice = sl;
+                }
+              }
+            });
+
+            if (bestIdx >= 0 && bestSlice) {
+              const clippedPts = bestSlice.sliced.slice();
+              if (bestSlice.dPerp > 0.05 && bestSlice.dPerp <= 1.2) {
+                clippedPts.unshift([ax, ay]);
+              }
+              routeSegs = routeSegs.slice(bestIdx);
+              routeSegs[0] = Object.assign({}, routeSegs[0], { pts: clippedPts });
+            }
+          }
+
+          let dynRouteSvg = '';
+          routeSegs.forEach(seg => {
+            const rColor = (seg.leg === 'dropoff') ? '#2fbf88' : '#f2a93b';
+            const rGlow = (seg.leg === 'dropoff') ? 'rgba(47, 191, 136, 0.30)' : 'rgba(242, 169, 59, 0.30)';
+            const ptsStr = seg.pts.map(p => `${p[0].toFixed(3)},${p[1].toFixed(3)}`).join(' ');
+            dynRouteSvg += `<polyline points="${ptsStr}" fill="none" stroke="${rGlow}" stroke-width="${(trackCasingW * 1.18).toFixed(3)}" stroke-linecap="round" stroke-linejoin="round"/>`;
+            dynRouteSvg += `<polyline points="${ptsStr}" fill="none" stroke="${rColor}" stroke-width="${(0.095 * scaleUnit).toFixed(3)}" stroke-dasharray="${(0.22 * scaleUnit).toFixed(3)} ${(0.10 * scaleUnit).toFixed(3)}" stroke-linecap="round" stroke-linejoin="round"/>`;
+            let segLen = 0;
+            for (let k = 0; k < seg.pts.length - 1; k++) {
+              segLen += Math.hypot(seg.pts[k + 1][0] - seg.pts[k][0], seg.pts[k + 1][1] - seg.pts[k][1]);
+            }
+            if (segLen >= 0.45 * scaleUnit) {
+              const rArrowPos = samplePolylineAt(seg.pts, 0.68);
+              const rArr = 0.14 * scaleUnit;
+              dynRouteSvg += `<g transform="translate(${rArrowPos.x.toFixed(3)}, ${rArrowPos.y.toFixed(3)}) rotate(${rArrowPos.angleDeg.toFixed(1)})"><polygon points="${rArr.toFixed(3)},0 ${(-rArr * 0.7).toFixed(3)},${(-rArr * 0.72).toFixed(3)} ${(-rArr * 0.7).toFixed(3)},${(rArr * 0.72).toFixed(3)}" fill="${rColor}"/></g>`;
+            }
+          });
+          routeLayer.innerHTML = dynRouteSvg;
+        } else {
+          routeLayer.innerHTML = '';
+        }
+      }
+
+      // Rastro live_track em tempo real (linha ciano brilhante crescendo atrás do AGV)
+      const liveTrackLayer = document.getElementById('svg-live-track-layer');
+      if (liveTrackLayer) {
+        const rawTrack = (Array.isArray(loc.live_track) && loc.live_track.length >= 2)
+          ? loc.live_track
+          : (Array.isArray(mapData.live_track) ? mapData.live_track : []);
+        if (rawTrack.length >= 2) {
+          const ptsStr = rawTrack
+            .filter(pt => Array.isArray(pt) && pt.length >= 2)
+            .map(pt => `${Number(pt[0] || 0).toFixed(3)},${(-Number(pt[1] || 0)).toFixed(3)}`)
+            .join(' ');
+          liveTrackLayer.innerHTML = `
+            <polyline points="${ptsStr}" fill="none" stroke="rgba(34, 211, 238, 0.28)" stroke-width="${(0.24 * scaleUnit).toFixed(3)}" stroke-linecap="round" stroke-linejoin="round"/>
+            <polyline points="${ptsStr}" fill="none" stroke="#22d3ee" stroke-width="${(0.08 * scaleUnit).toFixed(3)}" stroke-linecap="round" stroke-linejoin="round"/>
+          `;
+        } else {
+          liveTrackLayer.innerHTML = '';
+        }
+      }
+
+      // Sprite Top-Down do AGV em tempo real
+      const agvLayer = document.getElementById('svg-agv-layer');
+      if (agvLayer) {
+        const ax = Number(loc.x || 0);
+        const ay = -Number(loc.y || 0);
+        const yawRad = Number(loc.yaw || 0);
+        const yawDegSvg = -(yawRad * 180.0) / Math.PI;
+        const waiting = (msn.state === 'AT_PICKUP_WAITING' || msn.state === 'AT_DROPOFF_WAITING');
+        const offTrack = Number(loc.off_track_m || 0) > 0.30;
+        const agvOpacity = (loc.localized || loc.learning_active) ? '1' : '0.78';
+        const agvScale = Math.max(0.75, Math.min(1.4, scaleSpan / 10.5));
+        const haloColor = offTrack ? '#f2a93b' : (loc.learning_active ? '#22d3ee' : (waiting ? '#f2a93b' : '#4aa3ff'));
+        const attentionHalo = waiting || offTrack;
+        agvLayer.innerHTML = `
+          <g transform="translate(${ax.toFixed(3)}, ${ay.toFixed(3)}) scale(${agvScale.toFixed(2)})" opacity="${agvOpacity}">
+            <circle class="agv-wait-ring" cx="0" cy="0" r="${attentionHalo ? '0.52' : '0.42'}" fill="none" stroke="${haloColor}" stroke-width="${attentionHalo ? '0.06' : '0.038'}" stroke-opacity="${attentionHalo ? '0.92' : '0.62'}"/>
+            <g transform="rotate(${yawDegSvg.toFixed(1)})">
+              <rect x="-0.19" y="-0.23" width="0.14" height="0.06" rx="0.02" fill="#2c3a4c"/>
+              <rect x="0.05" y="-0.23" width="0.14" height="0.06" rx="0.02" fill="#2c3a4c"/>
+              <rect x="-0.19" y="0.17" width="0.14" height="0.06" rx="0.02" fill="#2c3a4c"/>
+              <rect x="0.05" y="0.17" width="0.14" height="0.06" rx="0.02" fill="#2c3a4c"/>
+              <rect x="-0.26" y="-0.18" width="0.52" height="0.36" rx="0.07" fill="#0d1b2c" stroke="${haloColor}" stroke-width="0.055"/>
+              <line x1="-0.18" y1="-0.12" x2="-0.18" y2="0.12" stroke="${waiting ? '#f2a93b' : '#2fbf88'}" stroke-width="0.045" stroke-linecap="round"/>
+              <polygon points="0.31,0 0.05,-0.13 0.05,0.13" fill="${waiting ? '#f2a93b' : '#2fbf88'}"/>
+            </g>
+          </g>
+        `;
+      }
+    }
+
+    function renderSvgMap(mapData, loc, msn, routeInfo) {
+      return renderLogisticsMapSvg(mapData, loc, msn, routeInfo);
+    }
+
+    function renderLogisticsTab(data) {
+      if (!data) return;
+      const loc = data.localization || {};
+      const msn = data.mission || {};
+      const liveMap = data.map_data || { name: 'armazem_logistico', nodes: [], edges: [] };
+      const activeMap = isDraftMapActive() ? logisticsState.draftMap : liveMap;
+
+      const errStr = (msn.last_error != null) ? String(msn.last_error).trim() : '';
+      if (errStr && errStr !== logisticsState.lastMissionError) {
+        showToast('⚠️ ' + errStr, 'warn');
+      }
+      logisticsState.lastMissionError = errStr;
+
+      populateLogisticsSelects(activeMap);
+
+      const locBadge = document.getElementById('log-loc-badge');
+      const pct = Math.max(0, Math.min(100, Math.round(Number(loc.edge_progress || 0) * 100)));
+      const tagId = (loc.last_marker_id != null) ? loc.last_marker_id : (data.last_marker && data.last_marker.id != null ? data.last_marker.id : null);
+      const offTrackM = Number(loc.off_track_m || 0);
+      const isOffTrack = Boolean(loc.localized && offTrackM > 0.30);
+      if (locBadge) {
+        if (loc.learning_active) {
+          locBadge.innerText = `CALIBRANDO (${loc.learned_nodes_count || 0} nós)`;
+          locBadge.className = 'pill pill-warn';
+        } else if (isOffTrack) {
+          locBadge.innerText = `⚠️ Fora da faixa (${offTrackM.toFixed(2)}m)`;
+          locBadge.className = 'pill pill-warn';
+        } else if (loc.localized) {
+          const cur = loc.current_node || '--';
+          const nxt = loc.next_node ? ` → ${loc.next_node}` : '';
+          const tagPart = tagId != null ? ` • Tag #${tagId}` : '';
+          locBadge.innerText = `${cur}${nxt} • ${pct}%${tagPart}`;
+          locBadge.className = 'pill pill-on';
+        } else {
+          locBadge.innerText = 'NÃO LOCALIZADO';
+          locBadge.className = 'pill pill-off';
+        }
+      }
+
+      const srcPill = document.getElementById('log-map-source-pill');
+      if (srcPill) {
+        srcPill.innerText = liveMap.live ? 'LIVE' : 'LOCAL';
+        srcPill.className = liveMap.live ? 'pill pill-on' : 'pill pill-sim';
+      }
+
+      // Barra Slim de Calibração ao Vivo
+      const learning = Boolean(loc.learning_active);
+      if (!learning && logisticsState.wasLearning) {
+        logisticsState.calibrationBarRequested = false;
+      }
+      const showCalibBar = learning || logisticsState.calibrationBarRequested;
+      const calibBar = document.getElementById('map-calib-bar');
+      const btnCalib = document.getElementById('btn-calibrate-toggle');
+      if (calibBar) calibBar.classList.toggle('open', showCalibBar);
+      if (btnCalib) btnCalib.classList.toggle('btn-learn-active', showCalibBar);
+
+      const trackPts = (Array.isArray(loc.live_track) && loc.live_track.length > 0)
+        ? loc.live_track
+        : (Array.isArray(activeMap.live_track) ? activeMap.live_track : []);
+      const distVal = (loc.learned_distance_m != null && Number(loc.learned_distance_m) > 0)
+        ? Number(loc.learned_distance_m)
+        : computeTrackPolylineLength(trackPts);
+      const tagsVal = (loc.learned_nodes_count != null && Number(loc.learned_nodes_count) > 0)
+        ? Number(loc.learned_nodes_count)
+        : (Array.isArray(activeMap.nodes) ? activeMap.nodes.length : 0);
+
+      const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.innerText = v; };
+      setTxt('calib-dist-m', `${distVal.toFixed(2)} m`);
+      setTxt('calib-tags-count', `${tagsVal} tags`);
+
+      // Banner Flutuante de Confirmação (AT_PICKUP_WAITING / AT_DROPOFF_WAITING)
+      const cBanner = document.getElementById('mission-confirm-banner');
+      if (cBanner) {
+        const isPickupWait = (msn.state === 'AT_PICKUP_WAITING');
+        const isDropoffWait = (msn.state === 'AT_DROPOFF_WAITING');
+        cBanner.classList.toggle('active', isPickupWait || isDropoffWait);
+        cBanner.classList.toggle('dropoff', isDropoffWait);
+        if (isPickupWait || isDropoffWait) {
+          const stationId = msn.current_target || loc.current_node || '--';
+          const stationNode = (liveMap.nodes || []).find(n => n.id === stationId);
+          const stationLabel = stationNode ? `${stationNode.id} — ${stationNode.name}` : stationId;
+          setTxt('mission-confirm-title', isPickupWait ? `Coleta atingida: ${stationLabel}` : `Entrega atingida: ${stationLabel}`);
+          setTxt('mission-confirm-sub', (msn.wait_mode === 'timer')
+            ? `Timer automático ativo (${Number(msn.wait_remaining_s || 0).toFixed(1)} s restantes) — ou confirme manualmente.`
+            : 'Confirme quando a carga/descarga estiver concluída para liberar o AGV.');
+          const pillEl = document.getElementById('mission-confirm-pill');
+          if (pillEl) {
+            pillEl.innerText = isPickupWait ? 'CARREGAMENTO' : 'DESCARGA';
+            pillEl.className = isPickupWait ? 'pill pill-warn' : 'pill pill-on';
+          }
+        }
+      }
+
+      // Rota & Barra Inferior Enxuta
+      const pickupId = (msn.active_mission && msn.active_mission.pickup)
+        || logisticsState.selectedPickup
+        || (document.getElementById('mission-pickup-select') || {}).value || '';
+      const dropoffId = (msn.active_mission && msn.active_mission.dropoff)
+        || logisticsState.selectedDropoff
+        || (document.getElementById('mission-dropoff-select') || {}).value || '';
+      const returnToBase = Boolean((document.getElementById('mission-return-base') || {}).checked);
+      const routeInfo = computeClientMissionRoute(activeMap, loc, msn, pickupId, dropoffId, returnToBase);
+
+      const mState = msn.state || 'IDLE';
+      const isPaused = mState === 'PAUSED' || mState === 'PAUSED_MANUAL' || Boolean(msn.paused) || Boolean(msn.manual_paused);
+      const isActiveMsn = mState !== 'IDLE' && mState !== 'COMPLETED' && mState !== 'ABORTED_ESTOP';
+
+      const bottomDock = document.getElementById('mission-bottom-dock');
+      const idleHint = document.getElementById('map-idle-hint');
+      const showBottomDock = Boolean(pickupId || dropoffId || isActiveMsn);
+      if (bottomDock) bottomDock.classList.toggle('open', showBottomDock);
+      if (idleHint) idleHint.style.display = (showBottomDock || showCalibBar) ? 'none' : 'block';
+
+      const findNodeLabel = (id) => {
+        if (!id) return '--';
+        const n = (activeMap.nodes || []).find(x => x.id === id);
+        return n ? (n.name && n.name !== n.id ? `${n.id} (${n.name.slice(0, 14)})` : n.id) : id;
+      };
+      setTxt('mission-route-pickup', `🟠 ${findNodeLabel(pickupId)}`);
+      setTxt('mission-route-dropoff', `🟢 ${findNodeLabel(dropoffId)}`);
+      setTxt('mission-route-dist', routeInfo.distM > 0 ? `• ${routeInfo.distM.toFixed(1)} m` : '');
+
+      const mStatePill = document.getElementById('mission-state-pill');
+      if (mStatePill) {
+        mStatePill.innerText = isPaused && isActiveMsn ? `${mState} (PAUSADA)` : mState;
+        mStatePill.className = mState === 'IDLE' ? 'pill pill-neutral' : ((isPaused || mState.includes('WAITING')) ? 'pill pill-warn' : 'pill pill-on');
+      }
+
+      const btnDispatch = document.getElementById('btn-mission-dispatch');
+      const btnPause = document.getElementById('btn-mission-pause');
+      const btnResume = document.getElementById('btn-mission-resume');
+      const btnCancel = document.getElementById('btn-mission-cancel');
+      if (btnDispatch) btnDispatch.innerText = isActiveMsn ? '🚀 + Fila' : '🚀 Iniciar Missão';
+      if (btnPause) btnPause.style.display = (isActiveMsn && !isPaused) ? 'inline-flex' : 'none';
+      if (btnResume) btnResume.style.display = (isActiveMsn && isPaused) ? 'inline-flex' : 'none';
+      if (btnCancel) btnCancel.style.display = isActiveMsn ? 'inline-flex' : 'none';
+
+      // Fila de missões (#mission-queue-badge + #mission-queue-count + #mission-queue-list)
+      const queue = Array.isArray(msn.queue) ? msn.queue : [];
+      setTxt('mission-queue-badge', String(queue.length));
+      setTxt('mission-queue-count', String(queue.length));
+      const qBadge = document.getElementById('mission-queue-badge');
+      if (qBadge) qBadge.className = queue.length > 0 ? 'pill pill-on' : 'pill pill-neutral';
+
+      const qList = document.getElementById('mission-queue-list');
+      if (qList) {
+        if (queue.length === 0) {
+          qList.innerHTML = '<div class="hint">Nenhuma missão na fila.</div>';
+        } else {
+          qList.innerHTML = queue.map((item, idx) => {
+            const p = item.pickup || '?';
+            const d = item.dropoff || '?';
+            const wm = item.wait_mode === 'timer' ? `${item.dwell_sec || 5}s` : 'Manual';
+            return `<div class="mission-queue-item"><span><strong>#${idx + 1}</strong> ${escapeHtml(p)} → ${escapeHtml(d)}</span><span class="pill pill-neutral">${escapeHtml(wm)}</span></div>`;
+          }).join('');
+        }
+      }
+
+      renderLogisticsMapSvg(activeMap, loc, msn, routeInfo);
+      updatePinPopoverPosition();
+      updateEdgeToolbarDom();
+    }
+
+    (function bindMapInteractions() {
+      const svg = document.getElementById('agv-map-svg');
+      if (!svg) return;
+
+      let dragState = null;
+
+      svg.addEventListener('pointerdown', (ev) => {
+        if (logisticsState.draggingWaypoint || logisticsState.draggingNodeId) return;
+        if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+        dragState = {
+          pointerId: ev.pointerId,
+          startX: ev.clientX,
+          startY: ev.clientY,
+          startCx: mapView.cx,
+          startCy: mapView.cy,
+          moved: false,
+          downTarget: ev.target,
+        };
+      });
+
+      svg.addEventListener('pointermove', (ev) => {
+        if (logisticsState.draggingWaypoint) {
+          const dw = logisticsState.draggingWaypoint;
+          if (dw.pointerId != null && ev.pointerId !== dw.pointerId) return;
+          ev.stopPropagation();
+          ev.preventDefault();
+          if (!dw.moved && Math.hypot(ev.clientX - dw.startX, ev.clientY - dw.startY) <= 2) return;
+          dw.moved = true;
+          const draft = logisticsState.draftMap;
+          if (!draft || !Array.isArray(draft.edges) || !draft.edges[dw.edgeIdx]) return;
+          const edge = draft.edges[dw.edgeIdx];
+          if (!Array.isArray(edge.waypoints) || dw.wpIdx <= 0 || dw.wpIdx >= edge.waypoints.length - 1) return;
+          const w = clientToWorld(ev.clientX, ev.clientY);
+          edge.waypoints[dw.wpIdx] = [w.x, w.y];
+          recomputeEdgeDistance(edge, draft.nodes || []);
+          logisticsState.dirtyMap = true;
+          syncEditorDropdownsAndEdges();
+          if (lastStatusSnapshot) renderLogisticsTab(lastStatusSnapshot);
+          return;
+        }
+
+        if (logisticsState.draggingNodeId) {
+          const dn = logisticsState.draggingNodeId;
+          if (dn.pointerId != null && ev.pointerId !== dn.pointerId) return;
+          ev.stopPropagation();
+          ev.preventDefault();
+          if (!dn.moved && Math.hypot(ev.clientX - dn.startX, ev.clientY - dn.startY) <= 3) return;
+          dn.moved = true;
+          const draft = logisticsState.draftMap;
+          if (!draft || !Array.isArray(draft.nodes)) return;
+          const node = draft.nodes.find(n => n.id === dn.nodeId);
+          if (!node) return;
+          const w = clientToWorld(ev.clientX, ev.clientY);
+          node.x = w.x;
+          node.y = w.y;
+          const edges = Array.isArray(draft.edges) ? draft.edges : [];
+          edges.forEach(e => {
+            if (e.from === node.id || e.to === node.id) {
+              const wps = ensureEdgeWaypoints(e, draft.nodes);
+              if (wps.length >= 2) {
+                if (e.from === node.id) wps[0] = [node.x, node.y];
+                if (e.to === node.id) wps[wps.length - 1] = [node.x, node.y];
+              }
+              recomputeEdgeDistance(e, draft.nodes);
+            }
+          });
+          logisticsState.dirtyMap = true;
+          fillNodeEditorForm(node);
+          syncEditorDropdownsAndEdges();
+          if (lastStatusSnapshot) renderLogisticsTab(lastStatusSnapshot);
+          return;
+        }
+
+        if (!dragState || ev.pointerId !== dragState.pointerId) return;
+        const dxPx = ev.clientX - dragState.startX;
+        const dyPx = ev.clientY - dragState.startY;
+        if (!dragState.moved && Math.hypot(dxPx, dyPx) > 5) {
+          dragState.moved = true;
+          mapView.dragging = true;
+          mapView.followAgv = false;
+          svg.classList.add('dragging');
+          try { svg.setPointerCapture(ev.pointerId); } catch (_) {}
+        }
+        if (dragState.moved) {
+          mapView.cx = dragState.startCx - dxPx / mapView.scale;
+          mapView.cy = dragState.startCy - dyPx / mapView.scale;
+          applyMapViewBox();
+        }
+      });
+
+      const endDrag = (ev, cancelled = false) => {
+        if (logisticsState.draggingWaypoint) {
+          const dw = logisticsState.draggingWaypoint;
+          if (dw.pointerId != null && ev.pointerId !== dw.pointerId) return;
+          logisticsState.draggingWaypoint = null;
+          try {
+            if (svg.hasPointerCapture(ev.pointerId)) svg.releasePointerCapture(ev.pointerId);
+          } catch (_) {}
+          if (dw.moved) {
+            mapView.justDragged = true;
+            setTimeout(() => { mapView.justDragged = false; }, 40);
+          }
+          return;
+        }
+
+        if (logisticsState.draggingNodeId) {
+          const dn = logisticsState.draggingNodeId;
+          if (dn.pointerId != null && ev.pointerId !== dn.pointerId) return;
+          logisticsState.draggingNodeId = null;
+          try {
+            if (svg.hasPointerCapture(ev.pointerId)) svg.releasePointerCapture(ev.pointerId);
+          } catch (_) {}
+          if (dn.moved) {
+            mapView.justDragged = true;
+            setTimeout(() => { mapView.justDragged = false; }, 40);
+          } else if (!cancelled) {
+            handleMapNodeClick(dn.nodeId);
+          }
+          return;
+        }
+
+        if (!dragState || ev.pointerId !== dragState.pointerId) return;
+        const wasMoved = dragState.moved;
+        const targetEl = dragState.downTarget;
+        dragState = null;
+        mapView.dragging = false;
+        svg.classList.remove('dragging');
+        try {
+          if (svg.hasPointerCapture(ev.pointerId)) svg.releasePointerCapture(ev.pointerId);
+        } catch (_) {}
+
+        if (wasMoved) {
+          mapView.justDragged = true;
+          setTimeout(() => { mapView.justDragged = false; }, 40);
+        }
+        if (cancelled || wasMoved) return;
+        const grp = targetEl && targetEl.closest ? targetEl.closest('[data-node-id]') : null;
+        const edgeEl = targetEl && targetEl.closest ? targetEl.closest('[data-edge-idx]') : null;
+        const wpEl = targetEl && targetEl.closest ? targetEl.closest('[data-wp-handle]') : null;
+        if (grp) {
+          const nodeId = grp.getAttribute('data-node-id');
+          if (nodeId) handleMapNodeClick(nodeId);
+        } else if (!edgeEl && !wpEl) {
+          closePinPopover();
+          if (logisticsState.selectedEdgeIdx !== null) deselectMapEdge();
+        }
+      };
+
+      svg.addEventListener('pointerup', (ev) => endDrag(ev, false));
+      svg.addEventListener('pointercancel', (ev) => endDrag(ev, true));
+
+      svg.addEventListener('wheel', (ev) => {
+        ev.preventDefault();
+        const factor = ev.deltaY < 0 ? 1.15 : (1 / 1.15);
+        zoomMapBy(factor, ev.clientX, ev.clientY);
+      }, { passive: false });
+    })();
+
+    onMissionWaitModeChange();
+
     loadUxLayout();
     updateMotionControlsDOM();
     applyUxLayoutToDOM();
@@ -4147,6 +6775,7 @@
     window.addEventListener('resize', () => {
       if (activeTab === 'scope') renderScopeView();
       else if (activeTab === 'motors') drawMotorsDualCanvas();
+      else if (activeTab === 'logistics') applyMapViewBox();
       else drawMotionCurvePreview();
     });
 

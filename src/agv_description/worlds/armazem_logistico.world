@@ -803,6 +803,140 @@
       </link>
     </model>
 
+    <!-- Tags ArUco (DICT_4X4_50) ao lado da linha de guiagem (sem colisao) -->
+    <!-- S1 Doca Entrada -->
+    <model name='aruco_tag_1'>
+      <static>1</static>
+      <pose>-2.4000 2.9320 0.0060 0 0 0.000000</pose>
+      <link name='link'>
+        <visual name='visual'>
+          <cast_shadows>0</cast_shadows>
+          <geometry><box><size>0.115 0.115 0.001</size></box></geometry>
+          <material>
+            <script>
+              <uri>file:///workspace/tiles/aruco_tags/materials/scripts</uri>
+              <uri>file:///workspace/tiles/aruco_tags/materials/textures</uri>
+              <name>AGV/Aruco1</name>
+            </script>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- S2 Estoque A -->
+    <model name='aruco_tag_2'>
+      <static>1</static>
+      <pose>4.1320 1.2000 0.0060 0 0 -1.570796</pose>
+      <link name='link'>
+        <visual name='visual'>
+          <cast_shadows>0</cast_shadows>
+          <geometry><box><size>0.115 0.115 0.001</size></box></geometry>
+          <material>
+            <script>
+              <uri>file:///workspace/tiles/aruco_tags/materials/scripts</uri>
+              <uri>file:///workspace/tiles/aruco_tags/materials/textures</uri>
+              <name>AGV/Aruco2</name>
+            </script>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- J_LESTE Bifurcacao Leste -->
+    <model name='aruco_tag_30'>
+      <static>1</static>
+      <pose>4.1320 0.4500 0.0060 0 0 -1.570796</pose>
+      <link name='link'>
+        <visual name='visual'>
+          <cast_shadows>0</cast_shadows>
+          <geometry><box><size>0.115 0.115 0.001</size></box></geometry>
+          <material>
+            <script>
+              <uri>file:///workspace/tiles/aruco_tags/materials/scripts</uri>
+              <uri>file:///workspace/tiles/aruco_tags/materials/textures</uri>
+              <name>AGV/Aruco30</name>
+            </script>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- S3 Central -->
+    <model name='aruco_tag_3'>
+      <static>1</static>
+      <pose>0.0000 0.0680 0.0060 0 0 3.141593</pose>
+      <link name='link'>
+        <visual name='visual'>
+          <cast_shadows>0</cast_shadows>
+          <geometry><box><size>0.115 0.115 0.001</size></box></geometry>
+          <material>
+            <script>
+              <uri>file:///workspace/tiles/aruco_tags/materials/scripts</uri>
+              <uri>file:///workspace/tiles/aruco_tags/materials/textures</uri>
+              <name>AGV/Aruco3</name>
+            </script>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- J_OESTE Bifurcacao Oeste -->
+    <model name='aruco_tag_31'>
+      <static>1</static>
+      <pose>-3.7000 0.0680 0.0060 0 0 3.141593</pose>
+      <link name='link'>
+        <visual name='visual'>
+          <cast_shadows>0</cast_shadows>
+          <geometry><box><size>0.115 0.115 0.001</size></box></geometry>
+          <material>
+            <script>
+              <uri>file:///workspace/tiles/aruco_tags/materials/scripts</uri>
+              <uri>file:///workspace/tiles/aruco_tags/materials/textures</uri>
+              <name>AGV/Aruco31</name>
+            </script>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- S4 Estoque B -->
+    <model name='aruco_tag_4'>
+      <static>1</static>
+      <pose>0.0000 -2.9320 0.0060 0 0 3.141593</pose>
+      <link name='link'>
+        <visual name='visual'>
+          <cast_shadows>0</cast_shadows>
+          <geometry><box><size>0.115 0.115 0.001</size></box></geometry>
+          <material>
+            <script>
+              <uri>file:///workspace/tiles/aruco_tags/materials/scripts</uri>
+              <uri>file:///workspace/tiles/aruco_tags/materials/textures</uri>
+              <name>AGV/Aruco4</name>
+            </script>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- S5 Expedicao -->
+    <model name='aruco_tag_5'>
+      <static>1</static>
+      <pose>-4.1320 -0.6000 0.0060 0 0 1.570796</pose>
+      <link name='link'>
+        <visual name='visual'>
+          <cast_shadows>0</cast_shadows>
+          <geometry><box><size>0.115 0.115 0.001</size></box></geometry>
+          <material>
+            <script>
+              <uri>file:///workspace/tiles/aruco_tags/materials/scripts</uri>
+              <uri>file:///workspace/tiles/aruco_tags/materials/textures</uri>
+              <name>AGV/Aruco5</name>
+            </script>
+          </material>
+        </visual>
+      </link>
+    </model>
+
     <model name='tile_norte_1'>
       <static>1</static>
       <link name='link'>

@@ -49,6 +49,12 @@ from std_msgs.msg import Bool, Float32, String
 from std_srvs.srv import Trigger
 
 try:
+    import yaml
+    HAS_YAML = True
+except ImportError:
+    HAS_YAML = False
+
+try:
     import cv2
     import numpy as np
     HAS_CV2 = True
@@ -113,8 +119,15 @@ class DashboardNode(Node):
         self.last_state_time = 0.0
         self.last_relay_status_time = 0.0
         self.last_web_teleop_time = 0.0
+        self.last_loc_time = 0.0
+        self.last_mission_time = 0.0
+        self.last_map_time = 0.0
+        self.last_marker_time = 0.0
         self._teleop_was_active = False
         self._has_joint_vel = False
+        self._maps_dir: Optional[str] = self._find_maps_dir()
+        self._maps_fallback_cache: Dict[str, Dict[str, Any]] = {}
+        default_map_data = self._load_default_maps_fallback()
 
         # Estado integrador/térmico do fallback físico para simulação Gazebo
         self._sim_energy_wh = 0.0
@@ -187,6 +200,8 @@ class DashboardNode(Node):
             'us_active': False,
             'us_left_m': None,
             'us_right_m': None,
+            'obstacle_stop_distance_m': 0.25,
+            'stop_on_obstacle': True,
             # Relés 12V Raspberry Pi (K1 Ventoinha BCM 17 / K2 Fita LED BCM 27)
             'fan_on': True,
             'led_on': True,
@@ -219,6 +234,40 @@ class DashboardNode(Node):
             'm_r_power_w': 0.0,
             'm_r_torque_nm': 0.0,
             'm_r_iaccum': 0.0,
+            # Localização híbrida, mapa topológico e gestão de missões (v2.0)
+            'localization': {
+                'map_name': str(default_map_data.get('name', 'armazem_logistico')),
+                'localized': False,
+                'current_node': None,
+                'next_node': None,
+                'edge_progress': 0.0,
+                'remaining_m': 0.0,
+                'off_track_m': 0.0,
+                'x': 0.0,
+                'y': 0.0,
+                'yaw': 0.0,
+                'last_marker_id': None,
+                'confidence': 0.0,
+                'learning_active': False,
+                'learned_nodes_count': 0,
+                'learned_distance_m': 0.0,
+                'live_track': [],
+            },
+            'mission': {
+                'state': 'IDLE',
+                'paused': False,
+                'manual_paused': False,
+                'active_mission': None,
+                'queue': [],
+                'planned_path': [],
+                'current_target': None,
+                'wait_mode': 'manual',
+                'wait_remaining_s': 0.0,
+                'branch_hint': 'CENTER',
+                'last_error': '',
+            },
+            'map_data': default_map_data,
+            'last_marker': None,
         }
 
         # Subscribers básicos
@@ -240,6 +289,21 @@ class DashboardNode(Node):
         )
         self.sub_line_mode_status = self.create_subscription(
             String, '/agv/line_mode_status', self._line_mode_status_cb, 10
+        )
+        self.sub_obstacle_config_status = self.create_subscription(
+            String, '/agv/obstacle_config_status', self._obstacle_config_status_cb, 10
+        )
+        self.sub_localization = self.create_subscription(
+            String, '/agv/localization_status', self._localization_status_cb, 10
+        )
+        self.sub_mission = self.create_subscription(
+            String, '/agv/mission_status', self._mission_status_cb, 10
+        )
+        self.sub_map_data = self.create_subscription(
+            String, '/agv/map_data', self._map_data_cb, 10
+        )
+        self.sub_marker = self.create_subscription(
+            String, '/agv/marker_detected', self._marker_detected_cb, 10
         )
 
         # Subscribers de Comando / Cinemática / Juntas (para Osciloscópio por Node)
@@ -271,6 +335,10 @@ class DashboardNode(Node):
         self.pub_relay_cmd = self.create_publisher(String, '/agv/relay_command', 10)
         self.pub_motion_profile = self.create_publisher(String, '/agv/motion_profile_command', 10)
         self.pub_line_mode = self.create_publisher(String, '/agv/line_mode_command', 10)
+        self.pub_obstacle_config = self.create_publisher(String, '/agv/obstacle_config_command', 10)
+        self.pub_mission_cmd = self.create_publisher(String, '/agv/mission_command', 10)
+        self.pub_map_cmd = self.create_publisher(String, '/agv/map_command', 10)
+        self.pub_loc_cmd = self.create_publisher(String, '/agv/localization_command', 10)
 
         # Service Clients de Rearme e Diagnóstico SPARK MAX
         self.cli_reset = self.create_client(Trigger, '/agv/reset_emergency')
@@ -845,6 +913,328 @@ class DashboardNode(Node):
         except Exception:
             pass
 
+    def _obstacle_config_status_cb(self, msg: String):
+        try:
+            raw = str(msg.data or '').strip()
+            if not raw:
+                return
+            data = json.loads(raw)
+            if not isinstance(data, dict):
+                return
+            with self._lock:
+                if 'stop_distance_m' in data and data['stop_distance_m'] is not None:
+                    dist = max(0.05, min(2.50, round(float(data['stop_distance_m']), 2)))
+                    self.telemetry['obstacle_stop_distance_m'] = dist
+                if 'stop_on_obstacle' in data and data['stop_on_obstacle'] is not None:
+                    self.telemetry['stop_on_obstacle'] = bool(data['stop_on_obstacle'])
+                self._refresh_us_obstacle()
+        except Exception:
+            pass
+
+    @staticmethod
+    def _find_maps_dir() -> Optional[str]:
+        here = os.path.abspath(__file__)
+        src_root = os.path.dirname(os.path.dirname(os.path.dirname(here)))
+        candidates = [
+            os.path.join(src_root, 'agv_brain', 'config', 'maps'),
+            '/workspace/src/agv_brain/config/maps',
+            os.path.join(os.getcwd(), 'src', 'agv_brain', 'config', 'maps'),
+        ]
+        try:
+            from ament_index_python.packages import get_package_share_directory
+            candidates.append(os.path.join(get_package_share_directory('agv_brain'), 'config', 'maps'))
+        except Exception:
+            pass
+        for path in candidates:
+            if path and os.path.isdir(path):
+                return path
+        return None
+
+    @staticmethod
+    def _normalize_map_dict(raw: Any, fallback_name: str = 'armazem_logistico') -> Dict[str, Any]:
+        data = raw if isinstance(raw, dict) else {}
+        name = str(data.get('name') or fallback_name).strip() or fallback_name
+        nodes = []
+        for n in (data.get('nodes') or []):
+            if not isinstance(n, dict) or not n.get('id'):
+                continue
+            raw_aruco = n.get('aruco_id')
+            aruco_val = None
+            if raw_aruco is not None and str(raw_aruco).strip() != '':
+                try:
+                    aruco_val = int(raw_aruco)
+                except (TypeError, ValueError):
+                    aruco_val = None
+            node_obj: Dict[str, Any] = {
+                'id': str(n['id']).strip(),
+                'name': str(n.get('name') or n['id']).strip(),
+                'role': str(n.get('role') or 'pickup').strip().lower(),
+                'aruco_id': aruco_val,
+                'x': round(float(n.get('x', 0.0) or 0.0), 3),
+                'y': round(float(n.get('y', 0.0) or 0.0), 3),
+                'dwell_time_sec': round(float(n.get('dwell_time_sec', 5.0) or 0.0), 2),
+            }
+            if 'yaw' in n and n['yaw'] is not None:
+                try:
+                    node_obj['yaw'] = float(n['yaw'])
+                except (TypeError, ValueError):
+                    pass
+            if 'tag_yaw_ref' in n and n['tag_yaw_ref'] is not None:
+                try:
+                    node_obj['tag_yaw_ref'] = float(n['tag_yaw_ref'])
+                except (TypeError, ValueError):
+                    pass
+            nodes.append(node_obj)
+        edges = []
+        for e in (data.get('edges') or []):
+            if not isinstance(e, dict) or not e.get('from') or not e.get('to'):
+                continue
+            hint = str(e.get('branch_hint') or 'CENTER').strip().upper()
+            if hint not in ('CENTER', 'LEFT', 'RIGHT'):
+                hint = 'CENTER'
+            waypoints = []
+            raw_wps = e.get('waypoints')
+            if isinstance(raw_wps, list):
+                for pt in raw_wps:
+                    if isinstance(pt, (list, tuple)) and len(pt) >= 2:
+                        try:
+                            waypoints.append([round(float(pt[0]), 3), round(float(pt[1]), 3)])
+                        except (TypeError, ValueError):
+                            pass
+                    elif isinstance(pt, dict) and 'x' in pt and 'y' in pt:
+                        try:
+                            waypoints.append([round(float(pt['x']), 3), round(float(pt['y']), 3)])
+                        except (TypeError, ValueError):
+                            pass
+            edges.append({
+                'from': str(e['from']).strip(),
+                'to': str(e['to']).strip(),
+                'distance_m': round(float(e.get('distance_m', 1.0) or 0.0), 3),
+                'branch_hint': hint,
+                'branch_window_m': round(float(e.get('branch_window_m', 0.0) or 0.0), 3),
+                'waypoints': waypoints,
+            })
+
+        floorplan = None
+        raw_fp = data.get('floorplan')
+        if isinstance(raw_fp, dict):
+            floorplan = {}
+            raw_bounds = raw_fp.get('bounds')
+            if isinstance(raw_bounds, (list, tuple)) and len(raw_bounds) >= 4:
+                try:
+                    floorplan['bounds'] = [round(float(raw_bounds[i]), 3) for i in range(4)]
+                except (TypeError, ValueError):
+                    pass
+            fp_blocks = []
+            for blk in (raw_fp.get('blocks') or []):
+                if not isinstance(blk, dict):
+                    continue
+                try:
+                    fp_blocks.append({
+                        'label': str(blk.get('label') or '').strip(),
+                        'x': round(float(blk.get('x', 0.0) or 0.0), 3),
+                        'y': round(float(blk.get('y', 0.0) or 0.0), 3),
+                        'w': round(float(blk.get('w', 0.0) or 0.0), 3),
+                        'h': round(float(blk.get('h', 0.0) or 0.0), 3),
+                    })
+                except (TypeError, ValueError):
+                    pass
+            if fp_blocks:
+                floorplan['blocks'] = fp_blocks
+            if isinstance(raw_fp.get('walls'), list):
+                floorplan['walls'] = raw_fp['walls']
+
+        out = {
+            'name': name,
+            'description': str(data.get('description') or ''),
+            'aruco_dict': str(data.get('aruco_dict') or 'DICT_4X4_50'),
+            'approach_slowdown_m': round(float(data.get('approach_slowdown_m', 0.55) or 0.55), 3),
+            'approach_speed_scale': round(float(data.get('approach_speed_scale', 0.45) or 0.45), 3),
+            'nodes': nodes,
+            'edges': edges,
+        }
+        if floorplan:
+            out['floorplan'] = floorplan
+        raw_track = data.get('live_track')
+        if isinstance(raw_track, list):
+            live_track = []
+            for pt in raw_track:
+                if isinstance(pt, (list, tuple)) and len(pt) >= 2:
+                    try:
+                        live_track.append([float(pt[0]), float(pt[1])])
+                    except (TypeError, ValueError):
+                        pass
+                elif isinstance(pt, dict) and 'x' in pt and 'y' in pt:
+                    try:
+                        live_track.append([float(pt['x']), float(pt['y'])])
+                    except (TypeError, ValueError):
+                        pass
+            out['live_track'] = live_track
+        return out
+
+    def _load_default_maps_fallback(self) -> Dict[str, Any]:
+        """Carrega mapas YAML de src/agv_brain/config/maps como fallback offline."""
+        cache: Dict[str, Dict[str, Any]] = {}
+        if HAS_YAML and self._maps_dir and os.path.isdir(self._maps_dir):
+            try:
+                for fname in sorted(os.listdir(self._maps_dir)):
+                    if not fname.endswith(('.yaml', '.yml')):
+                        continue
+                    fpath = os.path.join(self._maps_dir, fname)
+                    if not os.path.isfile(fpath):
+                        continue
+                    try:
+                        with open(fpath, 'r', encoding='utf-8-sig') as f:
+                            raw = yaml.safe_load(f)
+                        stem = os.path.splitext(fname)[0]
+                        norm = self._normalize_map_dict(raw, fallback_name=stem)
+                        cache[norm['name']] = norm
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+
+        if not cache:
+            cache['armazem_logistico'] = self._normalize_map_dict({
+                'name': 'armazem_logistico',
+                'description': 'Armazém Logístico (Fallback padrão)',
+                'nodes': [
+                    {'id': 'S1', 'name': 'Doca de Entrada (Base)', 'role': 'base', 'aruco_id': 1, 'x': -2.4, 'y': 3.0},
+                    {'id': 'S2', 'name': 'Estoque A (Picking)', 'role': 'pickup', 'aruco_id': 2, 'x': 4.2, 'y': 1.2},
+                    {'id': 'S3', 'name': 'Estacao Central', 'role': 'pickup', 'aruco_id': 3, 'x': 0.0, 'y': 0.0},
+                    {'id': 'S5', 'name': 'Doca de Expedicao (Entrega)', 'role': 'dropoff', 'aruco_id': 5, 'x': -4.2, 'y': -0.6},
+                ],
+                'edges': [
+                    {'from': 'S1', 'to': 'S2', 'distance_m': 8.4, 'branch_hint': 'CENTER'},
+                    {'from': 'S2', 'to': 'S3', 'distance_m': 5.4, 'branch_hint': 'RIGHT'},
+                    {'from': 'S3', 'to': 'S5', 'distance_m': 4.3, 'branch_hint': 'CENTER'},
+                    {'from': 'S5', 'to': 'S1', 'distance_m': 5.4, 'branch_hint': 'CENTER'},
+                ],
+            })
+
+        self._maps_fallback_cache = cache
+        available = sorted(cache.keys())
+        default_name = 'armazem_logistico' if 'armazem_logistico' in cache else available[0]
+        selected = copy.deepcopy(cache[default_name])
+        selected['available_maps'] = available
+        selected['source'] = 'fallback'
+        selected['live'] = False
+        return selected
+
+    def _publish_json_cmd(self, pub, payload: Dict[str, Any]) -> None:
+        msg = String()
+        msg.data = json.dumps(payload)
+        pub.publish(msg)
+
+    def _localization_status_cb(self, msg: String):
+        try:
+            data = json.loads(msg.data)
+            if not isinstance(data, dict):
+                return
+            with self._lock:
+                self.last_loc_time = time.monotonic()
+                loc = self.telemetry['localization']
+                for key in ('map_name', 'current_node', 'next_node', 'last_marker_id'):
+                    if key in data:
+                        loc[key] = data[key]
+                for key in ('localized', 'learning_active'):
+                    if key in data and data[key] is not None:
+                        loc[key] = bool(data[key])
+                for key in ('edge_progress', 'remaining_m', 'off_track_m', 'x', 'y', 'yaw', 'confidence', 'learned_distance_m'):
+                    if key in data and data[key] is not None:
+                        loc[key] = round(float(data[key]), 3)
+                if 'learned_nodes_count' in data and data['learned_nodes_count'] is not None:
+                    loc['learned_nodes_count'] = int(data['learned_nodes_count'])
+                if 'live_track' in data and isinstance(data['live_track'], list):
+                    track_pts = []
+                    for pt in data['live_track']:
+                        if isinstance(pt, (list, tuple)) and len(pt) >= 2:
+                            try:
+                                track_pts.append([round(float(pt[0]), 3), round(float(pt[1]), 3)])
+                            except (TypeError, ValueError):
+                                pass
+                        elif isinstance(pt, dict) and 'x' in pt and 'y' in pt:
+                            try:
+                                track_pts.append([round(float(pt['x']), 3), round(float(pt['y']), 3)])
+                            except (TypeError, ValueError):
+                                pass
+                    loc['live_track'] = track_pts
+        except Exception:
+            pass
+
+    def _mission_status_cb(self, msg: String):
+        try:
+            data = json.loads(msg.data)
+            if not isinstance(data, dict):
+                return
+            with self._lock:
+                self.last_mission_time = time.monotonic()
+                msn = self.telemetry['mission']
+                if 'state' in data and data['state'] is not None:
+                    msn['state'] = str(data['state'])
+                if 'paused' in data and data['paused'] is not None:
+                    msn['paused'] = bool(data['paused'])
+                    msn['manual_paused'] = bool(data['paused'])
+                if 'manual_paused' in data and data['manual_paused'] is not None:
+                    msn['manual_paused'] = bool(data['manual_paused'])
+                    msn['paused'] = bool(data['manual_paused'])
+                if 'active_mission' in data:
+                    msn['active_mission'] = data['active_mission']
+                if 'queue' in data and isinstance(data['queue'], list):
+                    msn['queue'] = data['queue']
+                if 'planned_path' in data and isinstance(data['planned_path'], list):
+                    msn['planned_path'] = data['planned_path']
+                if 'current_target' in data:
+                    msn['current_target'] = data['current_target']
+                if 'wait_mode' in data and data['wait_mode'] is not None:
+                    msn['wait_mode'] = str(data['wait_mode'])
+                if 'wait_remaining_s' in data and data['wait_remaining_s'] is not None:
+                    msn['wait_remaining_s'] = round(float(data['wait_remaining_s']), 1)
+                if 'branch_hint' in data and data['branch_hint'] is not None:
+                    msn['branch_hint'] = str(data['branch_hint'])
+                if 'last_error' in data:
+                    msn['last_error'] = '' if data['last_error'] is None else str(data['last_error'])
+        except Exception:
+            pass
+
+    def _map_data_cb(self, msg: String):
+        try:
+            data = json.loads(msg.data)
+            if not isinstance(data, dict):
+                return
+            norm = self._normalize_map_dict(data, fallback_name=str(data.get('name') or 'armazem_logistico'))
+            avail_raw = data.get('available_maps')
+            with self._lock:
+                self.last_map_time = time.monotonic()
+                self._maps_fallback_cache[norm['name']] = copy.deepcopy(norm)
+                if isinstance(avail_raw, list) and len(avail_raw) > 0:
+                    available = [str(m) for m in avail_raw if m]
+                else:
+                    available = sorted(self._maps_fallback_cache.keys())
+                norm['available_maps'] = available
+                norm['source'] = 'live'
+                norm['live'] = True
+                self.telemetry['map_data'] = norm
+                if not self.telemetry['localization'].get('map_name'):
+                    self.telemetry['localization']['map_name'] = norm['name']
+        except Exception:
+            pass
+
+    def _marker_detected_cb(self, msg: String):
+        try:
+            data = json.loads(msg.data)
+            if not isinstance(data, dict):
+                return
+            with self._lock:
+                self.last_marker_time = time.monotonic()
+                marker = dict(data)
+                marker['received_at_s'] = round(self.last_marker_time - self.start_time, 2)
+                self.telemetry['last_marker'] = marker
+                if 'id' in marker and marker['id'] is not None:
+                    self.telemetry['localization']['last_marker_id'] = marker['id']
+        except Exception:
+            pass
+
     def _encode_image_to_jpeg(self, msg: Image) -> Optional[bytes]:
         if not HAS_CV2 or msg.height == 0 or msg.width == 0:
             return None
@@ -927,8 +1317,9 @@ class DashboardNode(Node):
     def _refresh_us_obstacle(self):
         l_val = self.telemetry['us_left_m']
         r_val = self.telemetry['us_right_m']
-        l_blk = (l_val is not None and l_val < 0.25)
-        r_blk = (r_val is not None and r_val < 0.25)
+        dist = float(self.telemetry.get('obstacle_stop_distance_m', 0.25))
+        l_blk = (l_val is not None and l_val < dist)
+        r_blk = (r_val is not None and r_val < dist)
         self.telemetry['obstacle'] = bool(l_blk or r_blk)
 
     def _record_history_tick(self):
@@ -1085,6 +1476,10 @@ class DashboardNode(Node):
         with self._lock:
             snap = dict(self.telemetry)
             snap['motors'] = copy.deepcopy(self.motors_state)
+            snap['localization'] = copy.deepcopy(self.telemetry['localization'])
+            snap['mission'] = copy.deepcopy(self.telemetry['mission'])
+            snap['map_data'] = copy.deepcopy(self.telemetry['map_data'])
+            snap['last_marker'] = copy.deepcopy(self.telemetry['last_marker'])
             snap['server_time_s'] = round(now - self.start_time, 3)
             snap['uptime_s'] = round(now - self.start_time, 1)
             snap['robot_hostname'] = self.robot_hostname
@@ -1119,6 +1514,8 @@ class DashboardNode(Node):
                 'rpi_sensors': (now - self.last_imu_time) < 2.5 or (now - self.last_relay_status_time) < 2.5,
                 'ultrasonics': snap['us_active'],
                 'camera': snap['camera_active'] or snap['debug_cam_active'],
+                'agv_localizer': (now - self.last_loc_time) < 2.5 or (now - self.last_map_time) < 5.0,
+                'mission_manager': (now - self.last_mission_time) < 2.5,
             }
             return snap
 
@@ -1137,20 +1534,39 @@ class DashboardNode(Node):
             msg = String()
             msg.data = 'START'
             self.pub_cmd.publish(msg)
+            with self._lock:
+                msn = self.telemetry.get('mission') or {}
+                m_state = str(msn.get('state') or '').upper()
+                is_manual_paused = (
+                    m_state == 'PAUSED_MANUAL'
+                    or bool(msn.get('manual_paused'))
+                    or bool(msn.get('paused'))
+                )
+            if is_manual_paused:
+                self._publish_json_cmd(self.pub_mission_cmd, {'action': 'resume'})
             return {'status': 'ok', 'message': 'START publicado'}
 
         elif action == 'stop':
             msg = String()
             msg.data = 'STOP'
             self.pub_cmd.publish(msg)
+            with self._lock:
+                msn = self.telemetry.get('mission') or {}
+                m_state = str(msn.get('state') or 'IDLE').upper()
+                has_active = bool(msn.get('active_mission')) or (
+                    m_state not in ('IDLE', 'COMPLETED', 'ABORTED_ESTOP', '')
+                )
+            if has_active:
+                self._publish_json_cmd(self.pub_mission_cmd, {'action': 'pause'})
             return {'status': 'ok', 'message': 'STOP publicado'}
 
-        elif action == 'emergency':
+        elif action in ('emergency', 'estop'):
             t = Twist()
             self.pub_emergency.publish(t)
             s = String()
             s.data = 'STOP'
             self.pub_cmd.publish(s)
+            self._publish_json_cmd(self.pub_mission_cmd, {'action': 'cancel'})
             return {'status': 'ok', 'message': 'EMERGÊNCIA 255 acionada'}
 
         elif action == 'reset':
@@ -1329,6 +1745,36 @@ class DashboardNode(Node):
                 'message': f'Modo de linha alterado para {labels[mode]}',
             }
 
+        elif action == 'obstacle_config':
+            try:
+                raw_dist = params.get('stop_distance_m', self.telemetry.get('obstacle_stop_distance_m', 0.25))
+                dist = max(0.05, min(2.50, round(float(raw_dist), 2)))
+            except (TypeError, ValueError):
+                return {'status': 'error', 'message': 'Distância de obstáculo inválida'}
+
+            with self._lock:
+                self.telemetry['obstacle_stop_distance_m'] = dist
+                if 'stop_on_obstacle' in params and params['stop_on_obstacle'] is not None:
+                    self.telemetry['stop_on_obstacle'] = bool(params['stop_on_obstacle'])
+                stop_enabled = bool(self.telemetry['stop_on_obstacle'])
+                self._refresh_us_obstacle()
+
+            payload = {
+                'stop_distance_m': dist,
+                'stop_on_obstacle': stop_enabled,
+            }
+            cmd_msg = String()
+            cmd_msg.data = json.dumps(payload)
+            self.pub_obstacle_config.publish(cmd_msg)
+            cm = int(round(dist * 100))
+            state_lbl = 'Parada Auto ATIVA' if stop_enabled else 'Parada Auto DESLIGADA'
+            return {
+                'status': 'ok',
+                'obstacle_stop_distance_m': dist,
+                'stop_on_obstacle': stop_enabled,
+                'message': f'Obstáculo configurado: {cm} cm ({state_lbl})',
+            }
+
         elif action == 'clear_motor_faults':
             with self._lock:
                 for side_key in ('left', 'right'):
@@ -1368,12 +1814,137 @@ class DashboardNode(Node):
                 'message': f'Identify LED {label} acionado (modo simulação)',
             }
 
+        elif action == 'mission_dispatch':
+            pickup = str(params.get('pickup') or '').strip()
+            dropoff = str(params.get('dropoff') or '').strip()
+            if not pickup or not dropoff:
+                return {'status': 'error', 'message': 'Selecione estações de coleta e entrega'}
+            wait_mode = str(params.get('wait_mode') or 'manual').strip().lower()
+            if wait_mode not in ('manual', 'timer'):
+                wait_mode = 'manual'
+            try:
+                dwell_sec = max(1.0, min(120.0, float(params.get('dwell_sec', 5.0) or 5.0)))
+            except (TypeError, ValueError):
+                dwell_sec = 5.0
+            return_to_base = bool(params.get('return_to_base', False))
+            payload = {
+                'action': 'dispatch',
+                'pickup': pickup,
+                'dropoff': dropoff,
+                'wait_mode': wait_mode,
+                'dwell_sec': dwell_sec,
+                'return_to_base': return_to_base,
+            }
+            self._publish_json_cmd(self.pub_mission_cmd, payload)
+            return {
+                'status': 'ok',
+                'message': f'Missão enviada: {pickup} → {dropoff}',
+            }
+
+        elif action in ('mission_confirm', 'mission_pause', 'mission_resume', 'mission_cancel', 'mission_clear_queue'):
+            cmd_map = {
+                'mission_confirm': ('confirm', 'Parada confirmada; prosseguindo missão'),
+                'mission_pause': ('pause', 'Missão pausada'),
+                'mission_resume': ('resume', 'Missão retomada'),
+                'mission_cancel': ('cancel', 'Missão cancelada'),
+                'mission_clear_queue': ('clear_queue', 'Fila de missões limpa'),
+            }
+            sub_action, ok_msg = cmd_map[action]
+            self._publish_json_cmd(self.pub_mission_cmd, {'action': sub_action})
+            return {'status': 'ok', 'message': ok_msg}
+
+        elif action == 'set_initial_node':
+            node_id = str(params.get('node_id') or '').strip()
+            if not node_id:
+                return {'status': 'error', 'message': 'Informe o node_id inicial'}
+            self._publish_json_cmd(self.pub_loc_cmd, {'action': 'set_node', 'node_id': node_id})
+            with self._lock:
+                if (time.monotonic() - self.last_loc_time) > 2.5:
+                    self.telemetry['localization']['current_node'] = node_id
+                    for n in self.telemetry['map_data'].get('nodes', []):
+                        if n.get('id') == node_id:
+                            self.telemetry['localization']['x'] = float(n.get('x', 0.0))
+                            self.telemetry['localization']['y'] = float(n.get('y', 0.0))
+                            break
+            return {'status': 'ok', 'message': f'Posição inicial sincronizada em {node_id}'}
+
+        elif action == 'map_select':
+            map_name = str(params.get('map_name') or '').strip()
+            if not map_name:
+                return {'status': 'error', 'message': 'Nome do mapa não informado'}
+            self._publish_json_cmd(self.pub_map_cmd, {'action': 'select', 'map_name': map_name})
+            with self._lock:
+                offline = (time.monotonic() - self.last_map_time) > 2.5
+                if offline and map_name in self._maps_fallback_cache:
+                    selected = copy.deepcopy(self._maps_fallback_cache[map_name])
+                    selected['available_maps'] = sorted(self._maps_fallback_cache.keys())
+                    selected['source'] = 'fallback'
+                    selected['live'] = False
+                    self.telemetry['map_data'] = selected
+                self.telemetry['localization']['map_name'] = map_name
+            return {'status': 'ok', 'map_name': map_name, 'message': f'Mapa selecionado: {map_name}'}
+
+        elif action == 'map_save':
+            raw_map = params.get('map')
+            if not isinstance(raw_map, dict):
+                return {'status': 'error', 'message': 'Objeto map inválido'}
+            norm_map = self._normalize_map_dict(raw_map, fallback_name=str(raw_map.get('name') or 'pista_real'))
+            map_name = norm_map['name']
+            self._publish_json_cmd(self.pub_map_cmd, {'action': 'save', 'map': norm_map})
+            saved_yaml = False
+            safe_name = all(c.isalnum() or c in ('_', '-') for c in map_name)
+            if HAS_YAML and self._maps_dir and safe_name and os.path.isdir(self._maps_dir):
+                try:
+                    fpath = os.path.join(self._maps_dir, f'{map_name}.yaml')
+                    with open(fpath, 'w', encoding='utf-8') as f:
+                        yaml.safe_dump(norm_map, f, sort_keys=False, allow_unicode=True)
+                    saved_yaml = True
+                except Exception:
+                    saved_yaml = False
+            with self._lock:
+                self._maps_fallback_cache[map_name] = copy.deepcopy(norm_map)
+                offline = (time.monotonic() - self.last_map_time) > 2.5
+                if offline:
+                    updated = copy.deepcopy(norm_map)
+                    updated['available_maps'] = sorted(self._maps_fallback_cache.keys())
+                    updated['source'] = 'fallback'
+                    updated['live'] = False
+                    self.telemetry['map_data'] = updated
+            suffix = ' (YAML local atualizado)' if saved_yaml else ''
+            return {'status': 'ok', 'saved_yaml': saved_yaml, 'message': f'Mapa {map_name} salvo{suffix}'}
+
+        elif action == 'map_learn_start':
+            map_name = str(params.get('map_name') or self.telemetry['map_data'].get('name') or 'pista_real').strip()
+            self._publish_json_cmd(self.pub_loc_cmd, {'action': 'learn_start', 'map_name': map_name})
+            return {'status': 'ok', 'message': f'Auto-calibração de pista iniciada ({map_name})'}
+
+        elif action == 'map_learn_stop':
+            save_flag = bool(params.get('save', True))
+            self._publish_json_cmd(self.pub_loc_cmd, {'action': 'learn_stop', 'save': save_flag})
+            msg_txt = 'Auto-calibração finalizada e salva' if save_flag else 'Auto-calibração encerrada sem salvar'
+            return {'status': 'ok', 'message': msg_txt}
+
+        elif action == 'map_mark_intersection':
+            self._publish_json_cmd(self.pub_loc_cmd, {'action': 'learn_mark_intersection'})
+            return {'status': 'ok', 'message': 'Interseção virtual marcada no ponto atual'}
+
         return {'status': 'error', 'message': f'Ação desconhecida: {action}'}
 
     def _start_http_server(self):
         node_ref = self
-        static_dir = os.path.join(
-            os.path.dirname(os.path.abspath(__file__)), 'static'
+        candidates = [
+            os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static'),
+            '/workspace/install/agv_dashboard/share/agv_dashboard/static',
+            '/workspace/src/agv_dashboard/agv_dashboard/static',
+        ]
+        try:
+            from ament_index_python.packages import get_package_share_directory
+            candidates.insert(1, os.path.join(get_package_share_directory('agv_dashboard'), 'static'))
+        except Exception:
+            pass
+        static_dir = next(
+            (d for d in candidates if os.path.isfile(os.path.join(d, 'index.html'))),
+            candidates[0],
         )
 
         class CustomHandler(http.server.SimpleHTTPRequestHandler):

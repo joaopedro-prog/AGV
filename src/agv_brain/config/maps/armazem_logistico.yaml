@@ -1,0 +1,157 @@
+name: armazem_logistico
+description: Pista aprendida automaticamente (armazem_logistico)
+aruco_dict: DICT_4X4_50
+approach_slowdown_m: 0.55
+approach_speed_scale: 0.45
+nodes:
+- id: BASE
+  name: Base / Ponto Inicial
+  role: base
+  aruco_id: 1
+  x: 0.31
+  y: 0.0
+  dwell_time_sec: 5.0
+  yaw: -0.004200000000000001
+  tag_yaw_ref: -3.1416
+- id: TAG_2
+  name: Estacao Tag 2
+  role: pickup
+  aruco_id: 2
+  x: 7.2
+  y: -1.51
+  dwell_time_sec: 5.0
+  yaw: -1.5699
+  tag_yaw_ref: -3.1416
+- id: TAG_30
+  name: Estacao Tag 30
+  role: pickup
+  aruco_id: 30
+  x: 7.19
+  y: -2.26
+  dwell_time_sec: 5.0
+  yaw: -1.6968
+  tag_yaw_ref: -3.1416
+- id: TAG_4
+  name: Estacao Tag 4
+  role: pickup
+  aruco_id: 4
+  x: 3.28
+  y: -6.0
+  dwell_time_sec: 5.0
+  yaw: 3.14
+  tag_yaw_ref: -3.1416
+- id: TAG_5
+  name: Estacao Tag 5
+  role: pickup
+  aruco_id: 5
+  x: -1.2
+  y: -3.89
+  dwell_time_sec: 5.0
+  yaw: 1.5716
+  tag_yaw_ref: -3.1416
+- id: TAG_31
+  name: Estacao Tag 31
+  role: pickup
+  aruco_id: 31
+  x: -0.98
+  y: -2.92
+  dwell_time_sec: 5.0
+  yaw: -0.2665
+  tag_yaw_ref: -3.1416
+- id: TAG_3
+  name: Estacao Tag 3
+  role: pickup
+  aruco_id: 3
+  x: 2.7
+  y: -2.94
+  dwell_time_sec: 5.0
+  yaw: 0.0065
+  tag_yaw_ref: -3.1416
+- id: INT_3
+  name: Intersecao 3
+  role: junction
+  aruco_id: null
+  x: 7.18
+  y: -2.94
+  dwell_time_sec: 0.0
+  yaw: -1.389
+edges:
+- from: BASE
+  to: TAG_2
+  distance_m: 8.26
+  branch_hint: CENTER
+  branch_window_m: 0.0
+  waypoints:
+  - - 0.31
+    - 0.0
+  - - 6.96
+    - -0.01
+  - - 7.1
+    - -0.12
+  - - 7.17
+    - -0.34
+  - - 7.2
+    - -1.51
+- from: TAG_2
+  to: TAG_30
+  distance_m: 2.0
+  branch_hint: CENTER
+  branch_window_m: 0.0
+  waypoints:
+  - - 7.2
+    - -1.51
+  - - 7.19
+    - -2.26
+- from: TAG_30
+  to: TAG_4
+  distance_m: 7.56
+  branch_hint: CENTER
+  branch_window_m: 0.0
+  waypoints:
+  - - 7.19
+    - -2.26
+  - - 7.27
+    - -4.95
+  - - 7.11
+    - -5.95
+  - - 6.54
+    - -6.03
+  - - 3.28
+    - -6.0
+- from: TAG_4
+  to: TAG_5
+  distance_m: 6.45
+  branch_hint: CENTER
+  branch_window_m: 0.0
+  waypoints:
+  - - 3.28
+    - -6.0
+  - - -1.01
+    - -5.98
+  - - -1.13
+    - -5.85
+  - - -1.19
+    - -5.52
+  - - -1.2
+    - -3.89
+- from: TAG_31
+  to: TAG_3
+  distance_m: 3.69
+  branch_hint: CENTER
+  branch_window_m: 0.0
+  waypoints:
+  - - -0.98
+    - -2.92
+  - - 2.7
+    - -2.94
+- from: TAG_3
+  to: INT_3
+  distance_m: 4.51
+  branch_hint: CENTER
+  branch_window_m: 0.0
+  waypoints:
+  - - 2.7
+    - -2.94
+  - - 7.18
+    - -2.94
+live_track: []

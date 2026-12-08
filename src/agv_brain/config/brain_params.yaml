@@ -74,4 +74,9 @@ line_follower:
     search_linear_speed: 0.12            # Avanço suave durante a busca (m/s)
     search_angular_speed: 1.20           # Rotação suave em direção ao último lado onde a linha foi vista
     max_lost_line_time_sec: 4.0          # Tempo limite de busca antes de parar por segurança (segundos)
-    stop_on_obstacle: true               # Pausa imediatamente se houver obstáculo frontal
+
+    # --------------------------------------------------------------------------
+    # SUPERVISOR DE OBSTÁCULOS FRONTAIS (ULTRASSÔNICOS HC-SR04)
+    # --------------------------------------------------------------------------
+    stop_on_obstacle: true               # Pausa apenas a autonomia se houver obstáculo frontal (joystick mantém override)
+    ultrasonic_stop_distance_m: 0.25     # Distância mínima de parada por obstáculo em metros (0.05 a 2.50)

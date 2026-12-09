@@ -135,10 +135,13 @@ class _FakeLibUsb:
         self.auto_detach_calls = []
         self.claimed_ifaces = []
         self.released_ifaces = []
+        self.reset_calls = []
+        self.clear_halt_calls = []
         self.closed_handles = []
         self.exited_ctxs = []
         self._rx_idx = 0
         self._dev_map = {d[0]: d for d in devices}
+        self._fail_first_host_format = False
 
     def libusb_init(self, ctx_p):
         ctx_p._obj.value = 0x1001
@@ -189,9 +192,20 @@ class _FakeLibUsb:
         self.released_ifaces.append((handle, iface))
         return 0
 
+    def libusb_reset_device(self, handle):
+        self.reset_calls.append(handle)
+        return 0
+
+    def libusb_clear_halt(self, handle, endpoint):
+        self.clear_halt_calls.append((handle, endpoint))
+        return 0
+
     def libusb_control_transfer(self, handle, bm_req, b_req, w_val, w_idx, data_ptr, w_len, _timeout):
         raw = ctypes.string_at(data_ptr, w_len) if data_ptr and w_len > 0 else b''
         self.control_calls.append((handle, bm_req, b_req, w_val, w_idx, raw))
+        if self._fail_first_host_format and b_req == 0:
+            self._fail_first_host_format = False
+            return libusb_mod.LIBUSB_ERROR_TIMEOUT
         return w_len
 
     def libusb_bulk_transfer(self, _handle, ep, data_ptr, length, actual_len_p, _timeout):
@@ -314,6 +328,18 @@ class TestSparkMaxLibUsb(unittest.TestCase):
                     raised = True
                     break
             self.assertTrue(raised)
+        finally:
+            tr.close()
+
+    def test_timeout_on_host_format_triggers_reset_and_recovers(self):
+        fake = _FakeLibUsb(devices=[(101, 1, 88, SPARKMAX_VID, SPARKMAX_PID_CAN)])
+        fake._fail_first_host_format = True
+        tr = libusb_mod.LibUsbSparkMaxTransport('usb:1:88', rx_timeout_ms=5, lib=fake)
+        try:
+            self.assertEqual(len(fake.reset_calls), 1)
+            self.assertEqual([ep for _h, ep in fake.clear_halt_calls], [0x81, 0x02])
+            reqs = [c[2] for c in fake.control_calls]
+            self.assertEqual(reqs, [0, 0, 1, 2])
         finally:
             tr.close()
 

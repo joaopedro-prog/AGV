@@ -129,11 +129,12 @@ chown -R "${RPI_USER}:${RPI_USER}" "${REPO_DIR}"
 cd "${REPO_DIR}"
 docker compose -f docker-compose.rpi.yml down >/dev/null 2>&1 || true
 docker compose -f docker-compose.rpi.yml up -d --no-build
+bash "${REPO_DIR}/scripts/rpi/install_autostart_service.sh" "${REPO_DIR}" "${RPI_USER}"
 
 echo ""
 echo "======================================================================"
 echo "  INSTALACAO OFFLINE CONCLUIDA!"
 echo "======================================================================"
-echo "  - Container ativo: agv_eletron_real (restart: unless-stopped)"
+echo "  - Container ativo: agv_eletron_real (restart: always + agv-rpi.service)"
 echo "  - Dashboard Web  : http://$(hostname -I | awk '{print $1}'):8080"
 echo "======================================================================"

@@ -14,6 +14,7 @@ import ctypes.util
 import errno
 import struct
 import threading
+import time
 from typing import Any, List, Optional, Tuple
 
 try:
@@ -151,6 +152,12 @@ def _configure_libusb_signatures(lib: Any) -> Any:
 
     lib.libusb_release_interface.argtypes = [ctypes.c_void_p, ctypes.c_int]
     lib.libusb_release_interface.restype = ctypes.c_int
+
+    lib.libusb_reset_device.argtypes = [ctypes.c_void_p]
+    lib.libusb_reset_device.restype = ctypes.c_int
+
+    lib.libusb_clear_halt.argtypes = [ctypes.c_void_p, ctypes.c_uint8]
+    lib.libusb_clear_halt.restype = ctypes.c_int
 
     lib.libusb_control_transfer.argtypes = [
         ctypes.c_void_p,
@@ -351,6 +358,23 @@ class LibUsbSparkMaxTransport:
         self._claimed = True
 
         # Inicialização gs_usb: HOST_FORMAT -> BITTIMING (1 Mbps @ 36 MHz) -> MODE_START
+        # Caso falhe por timeout/IO (ex.: -7/-1 após reset de hub), executa libusb_reset_device e tenta 1x mais.
+        try:
+            self._init_gs_usb_channel()
+        except OSError:
+            self._usb.libusb_reset_device(self._handle)
+            time.sleep(0.15)
+            rc_reclaim = self._usb.libusb_claim_interface(self._handle, 0)
+            if rc_reclaim not in (LIBUSB_SUCCESS, LIBUSB_ERROR_BUSY):
+                raise OSError(
+                    errno.EIO,
+                    f'libusb_claim_interface({self.port_name}, 0) após reset falhou com código {rc_reclaim}',
+                )
+            self._usb.libusb_clear_halt(self._handle, _EP_IN)
+            self._usb.libusb_clear_halt(self._handle, _EP_OUT)
+            self._init_gs_usb_channel()
+
+    def _init_gs_usb_channel(self) -> None:
         self._control_out(_GS_USB_BREQ_HOST_FORMAT, 1, struct.pack('<I', 0x0000BEEF))
         self._control_out(_GS_USB_BREQ_BITTIMING, 0, struct.pack('<5I', 4, 4, 3, 1, 3))
         self._control_out(_GS_USB_BREQ_MODE, 0, struct.pack('<2I', _GS_CAN_MODE_START, 0))

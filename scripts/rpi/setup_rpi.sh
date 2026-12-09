@@ -86,6 +86,7 @@ echo "======================================================================"
 cd "${REPO_DIR}"
 docker compose -f docker-compose.rpi.yml build
 docker compose -f docker-compose.rpi.yml up -d
+bash "${REPO_DIR}/scripts/rpi/install_autostart_service.sh" "${REPO_DIR}" "${SUDO_USER:-agv}"
 
 echo ""
 echo "======================================================================"

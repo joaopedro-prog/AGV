@@ -14,7 +14,7 @@ services:
       dockerfile: Dockerfile.rpi
     image: agv-eletron-rpi:latest
     container_name: agv_eletron_real
-    restart: unless-stopped
+    restart: always
 
     # network_mode: host expõe diretamente na rede Wi-Fi do robô:
     #   - Dashboard Web HMI: http://<IP_DA_RPI>:8080

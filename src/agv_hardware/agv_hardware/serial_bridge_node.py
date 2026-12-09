@@ -76,8 +76,6 @@ DEFAULT_FALLBACK_SERIAL_PORTS = [
     '/dev/agv_esp32',
     '/dev/ttyUSB0',
     '/dev/ttyUSB1',
-    '/dev/agv_esp32_uart',
-    '/dev/serial0',
 ]
 
 
@@ -150,6 +148,8 @@ class SerialBridgeNode(Node):
         self.last_rx_seq: int = 0
         self.last_reconnect_attempt: float = 0.0
         self.last_connect_warn_time: float = 0.0
+        self.last_connect_mono: float = 0.0
+        self.last_rx_reset_mono: float = 0.0
         self.serial_connected: bool = False
         self.last_valid_rx_mono: float = 0.0
         self.crc_errors: int = 0
@@ -316,17 +316,29 @@ class SerialBridgeNode(Node):
 
             errors: List[str] = []
             for port in existing_ports:
+                ser_cand = None
                 try:
-                    self.ser = serial.Serial(
+                    ser_cand = serial.Serial(
                         port=port,
                         baudrate=self.baud_rate,
                         timeout=self.serial_timeout,
                         write_timeout=0.05,
+                        dsrdtr=False,
+                        rtscts=False,
                     )
+                    try:
+                        ser_cand.dtr = False
+                        ser_cand.rts = False
+                    except OSError:
+                        pass
+                    # Garante que a porta responde a ioctl tty (rejeita UARTs inválidas com Errno 25)
+                    _ = ser_cand.in_waiting
+                    self.ser = ser_cand
                     self.rx_buffer.clear()
                     self.serial_connected = True
                     self.active_serial_port = port
                     self.last_connect_warn_time = 0.0
+                    self.last_connect_mono = time.monotonic()
                     if port != self.serial_port:
                         self.get_logger().info(
                             f'Conexão serial ESP32 aberta em {port} @ {self.baud_rate} bps '
@@ -338,6 +350,11 @@ class SerialBridgeNode(Node):
                         )
                     return
                 except Exception as exc:
+                    if ser_cand is not None:
+                        try:
+                            ser_cand.close()
+                        except Exception:
+                            pass
                     errors.append(f'{port}: {exc}')
 
             self.ser = None
@@ -413,6 +430,31 @@ class SerialBridgeNode(Node):
                     self.ser.write(hb_pkt.encode('ascii'))
                 except Exception as exc:
                     self.get_logger().error(f'Erro de escrita $HB na ESP32: {exc}')
+                    self._close_serial_locked()
+
+            # Watchdog de silêncio RX: recupera ESP32 caso trave/entre em bootloader após queda USB
+            ref_mono = max(self.last_connect_mono, self.last_valid_rx_mono)
+            if (
+                self.serial_connected
+                and self.ser is not None
+                and self.ser.is_open
+                and ref_mono > 0.0
+                and (now_mono - ref_mono) >= 5.0
+                and (now_mono - self.last_rx_reset_mono) >= 8.0
+            ):
+                self.last_rx_reset_mono = now_mono
+                self.get_logger().warn(
+                    f'ESP32 em {self.active_serial_port} sem pacotes $SENS há '
+                    f'{now_mono - ref_mono:.1f}s; executando pulso de reset via RTS.'
+                )
+                try:
+                    self.ser.dtr = False
+                    self.ser.rts = True
+                    time.sleep(0.08)
+                    self.ser.rts = False
+                    self.rx_buffer.clear()
+                except Exception as exc:
+                    self.get_logger().error(f'Falha no pulso RTS de recuperação da ESP32: {exc}')
                     self._close_serial_locked()
 
             esp32_alive = (

@@ -1151,6 +1151,9 @@ class SparkMaxDriverNode(Node):
             }
 
         candidates = self._list_candidate_ports(already_open)
+        cand_set = set(candidates)
+        for stale_port in [k for k in list(self._last_probe_errors.keys()) if k not in cand_set]:
+            self._last_probe_errors.pop(stale_port, None)
         if not candidates:
             self._log_discovery_diagnostic(
                 reason='Nenhum SPARK MAX (SocketCAN can* / 0483:a30e ou USB-Serial 0483:5740) encontrado.',

@@ -93,9 +93,7 @@ rpi_sensors:
     # 6. CÂMERA CSI (bcm2835-v4l2) OU USB OTIMIZADA PARA RASPBERRY PI
     # --------------------------------------------------------------------------
     video_device: "/dev/video0"          # /dev/video0 (CSI via v4l2 ou /dev/agv_cam USB)
-    pixel_format: "YU12"                 # Formato efetivamente entregue pelo bcm2835-v4l2 (YUV 4:2:0 planar)
-    output_encoding: "rgb8"
-    image_size: [640, 480]               # Resolução validada na captura real da OV5647
+    image_size: [320, 240]               # Resolução enxuta conforme contrato (baixa latência)
     time_per_frame: [1, 15]              # 15 FPS estável para processamento OpenCV < 20ms
     camera_frame_id: "camera_link_optical"
 
